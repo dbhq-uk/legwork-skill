@@ -27,6 +27,7 @@ import sys
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 
 import check  # noqa: E402
+import components  # noqa: E402
 import index as index_module  # noqa: E402
 from sources import CLAIM_KINDS, freshness_audit, read_rows  # noqa: E402
 
@@ -66,6 +67,17 @@ def staleness_sweep(rows, claim_kinds, now=None):
     return flagged
 
 
+def routing_line(tsv):
+    """The components.py summary line to paste under the receipt, or None when
+    the run kept no components file. Never a reason to fail a finish."""
+    try:
+        if tsv and os.path.exists(components.path_for(tsv)):
+            return components.line(components.summary(tsv))
+    except Exception:  # noqa: BLE001 - an account of cost must not stop a run being filed
+        pass
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(prog='finish', description=__doc__.split('\n')[1])
     parser.add_argument('--report', required=True)
@@ -97,6 +109,7 @@ def main():
     passed = not problems.errors
 
     stale = staleness_sweep(rows, args.claim_kinds or list(CLAIM_KINDS))
+    routing = routing_line(tsv)
 
     filed = None
     if passed and args.topic:
@@ -115,13 +128,15 @@ def main():
     if args.json:
         print(json.dumps({'passed': passed, 'format': fmt, 'errors': problems.errors,
                           'warnings': problems.warnings, 'stale': stale, 'filed': filed,
-                          **summary}, indent=2))
+                          **({'routing': routing} if routing else {}), **summary}, indent=2))
         sys.exit(0 if passed else 1)
 
     print('finishing {} ({} format, {} level)'.format(
         os.path.basename(args.report), fmt, args.level))
     if tsv:
         print('fetch log: {} ({} rows)'.format(os.path.basename(tsv), len(rows)))
+    if routing:
+        print('receipt - add this line to it, or under it: {}'.format(routing))
     print()
 
     for message in problems.errors:

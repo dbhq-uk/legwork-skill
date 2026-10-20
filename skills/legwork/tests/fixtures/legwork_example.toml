@@ -1,0 +1,73 @@
+# legwork.toml - one file per project. Everything here is optional.
+profile = "default"
+
+[roles]
+framing = "rung:3"
+retrieval = "ladder"
+challenge = "rung:2"
+synthesis = "rung:3"
+
+# Rung 0 is a local model on any OpenAI-compatible endpoint.
+[[rungs]]
+number = 0
+name = "local"
+kind = "openai"
+model = "local-model"
+endpoint = "http://127.0.0.1:8000/v1"
+api_key_env = "LOCAL_MODEL_API_KEY"
+price_in = 0.0
+price_out = 0.0
+max_concurrency = 2
+
+[[rungs]]
+number = 1
+name = "haiku"
+kind = "claude"
+model = "haiku"
+price_in = 1.0
+price_out = 5.0
+
+[[rungs]]
+number = 2
+name = "sonnet"
+kind = "claude"
+model = "sonnet"
+price_in = 3.0
+price_out = 15.0
+
+[[rungs]]
+number = 3
+name = "opus"
+kind = "claude"
+model = "opus"
+price_in = 5.0
+price_out = 25.0
+
+[routing]
+list_start = 2
+primary_start = 2
+comparison_start = 2
+narrow_start = "lowest"
+unsure_probability = 0.6
+deep_floor_bonus = 1
+
+[escalation]
+min_checked_quotes = 2
+min_entities = 3
+weak_below = 0.4
+max_escalations_per_angle = 1
+
+[budget]
+max_tokens = 2_000_000
+max_cash = 5.0
+
+[[providers.plugin]]
+name = "registry-lookup"
+kind = "search"
+command = ["python3", "registry_lookup.py"]
+local = true
+
+[profiles.quiet]
+extends = "cheap"
+jev = false
+max_escalation_rung = 2

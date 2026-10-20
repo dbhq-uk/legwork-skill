@@ -260,10 +260,16 @@ also says why each line is there, with the date, the angle and the real path to
 and a paraphrased brief loses the command that keeps page text, so nothing the
 subagent fetches can be checked. Then:
 
-- **Choose the model by the shape of the angle.** Snippet gathering and pinning
-  one known figure run fine on a cheap model; pass it explicitly. Rebuilding a
-  list, and deep-level primary-source work, stay on your own model: smaller
-  models fill a grid from one aggregator and report success.
+- **Route each angle with the script, not by judgement.** `route.py --angle "..."
+  --effort narrow --level standard --tsv "$OUT/$BASE.tsv"` names the rung, its `kind` and
+  `model`. For `claude` or `codex`, start a subagent on that model, passed explicitly, and
+  record it: `components.py add --tsv "$OUT/$BASE.tsv" --component subagent --rung N
+  --model M --angle "..." --cash X`. For `openai`, run `localrun.py` with the same angle,
+  effort and `--tsv`, plus `--rung N --out FILE`; exit 4 means go one rung up, exit 3
+  means the budget is spent, so stop gathering. After each round, `escalate.py --angle
+  "..." --returns FILE --tsv "$OUT/$BASE.tsv" --rung N`; on `escalate`, re-run that angle
+  one rung up. With no `legwork.toml` the built-in ladder applies. See
+  [ladder.md](./reference/ladder.md).
 - **Log what comes back with the script, not by hand.** Save each subagent's
   reply to a file as it came back, then:
 
@@ -385,6 +391,7 @@ Every document carries:
 
   The blocked count is what the run could not reach on the first try, and the
   gate warns when a receipt leaves it out or disagrees with the log.
+  A routed run also gets a `routing:` line from `finish.py`; add it to the receipt.
 
 - **A confidence line as the first line of every finding:**
 
@@ -482,6 +489,10 @@ All standard library only, on any `python3` 3.9 or newer.
 | `bd_search.py "<query\|url>" -m MODE` | The paid Bright Data rungs; `--help` lists the modes |
 | `sources.py log \| log-returns \| kinds \| score \| receipt \| resume \| stale` | The fetch log, source kinds and their fitness per claim, the receipt counts, what a past run fetched, what has gone stale |
 | `independence.py groups \| check \| portfolio` | Independent voices, corroboration per finding, concentration across the run |
+| `route.py \| escalate.py` | The rung an angle starts on, and whether a returned round stands or goes one rung up |
+| `localrun.py` | One angle on an `openai` rung, such as a local model; writes what a subagent returns |
+| `components.py add \| summary \| line` | What each part of a run cost, and the routing line for the receipt |
+| `config.py check \| show \| trust`, `providers.py` | `legwork.toml`, and the search and fetch plug-ins it names |
 | `matrix.py check` | Completeness of a comparison matrix |
 | `index.py list \| add` | The research index |
 | `check.py` | The gate on its own, without filing |

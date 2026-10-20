@@ -141,6 +141,17 @@ def fill(template, angle, effort, date, wordings, known=(), rule=None, tsv=None)
     return pattern.sub(lambda match: values[match.group(0)], template)
 
 
+def build_brief(angle, effort, date, wordings=None, tsv=None):
+    """The filled brief for one angle, including what earlier rounds in `tsv`
+    found. main() and localrun.py both call this, so there is one way to write it."""
+    known = ()
+    if tsv:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import ledger
+        known = sorted(((ledger.load(tsv).get(angle) or {}).get('entities') or {}).values())
+    return fill(read_template(), angle, effort, date, wordings, known, tsv=tsv)
+
+
 def _date(value):
     try:
         return datetime.strptime(value, '%Y-%m-%d').strftime('%Y-%m-%d')
@@ -176,12 +187,7 @@ def main():
     date = args.date or datetime.now(timezone.utc).strftime('%Y-%m-%d')
 
     try:
-        known = ()
-        if args.tsv:
-            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-            import ledger
-            known = sorted(((ledger.load(args.tsv).get(angle) or {}).get('entities') or {}).values())
-        text = fill(read_template(), angle, args.effort, date, args.wordings, known, tsv=args.tsv)
+        text = build_brief(angle, args.effort, date, args.wordings, args.tsv)
     except (OSError, TemplateChanged) as exc:
         print('brief.py: {}'.format(exc), file=sys.stderr)
         sys.exit(2)

@@ -44,6 +44,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from independence import canonicalize, corroboration, portfolio  # noqa: E402
 from index import read_index  # noqa: E402
+import components  # noqa: E402
 import ledger  # noqa: E402
 from matrix import check_matrix, parse_matrix  # noqa: E402
 from sources import SNIPPET_VIA, read_rows, retrieval_receipt  # noqa: E402
@@ -435,6 +436,28 @@ def check_receipt(content, rows, problems):
                 counts['blocked'], '' if counts['blocked'] == 1 else 's', counts['blocked']))
 
 
+ROUTING_RE = re.compile(r'\brouting:', re.I)
+
+
+def check_routing(content, tsv_path, problems):
+    """A run that routed work across a ladder says so in its receipt.
+
+    components.py records the routing as the run goes; finish.py prints the
+    one-line summary to paste. A warning only, never at quick, and never a change
+    to what the receipt checks above: the routing is an account of cost, not
+    evidence for a finding.
+    """
+    if problems.level == 'quick' or not tsv_path or not os.path.exists(components.path_for(tsv_path)):
+        return
+    receipt = RECEIPT_RE.search(content)
+    if not receipt:
+        return    # a missing receipt line is reported on its own
+    under = next((line for line in content[receipt.end():].splitlines() if line.strip()), '')
+    if not ROUTING_RE.search(receipt.group(0)) and not ROUTING_RE.search(under):
+        problems.warn('the run has a components file and the receipt carries no routing summary - add the '
+                      '"routing: ..." line `finish.py` prints, in the receipt or on the line under it')
+
+
 def check_unchecked_fetch_quotes(rows, problems):
     """fetch.py always keeps the page text, so a fetch.py row whose quote was
     never checked is a row logged without it - by hand, not with --from-fetch or
@@ -810,6 +833,8 @@ def run(report_path, tsv_path, fmt, level):
 
     if rows:
         check_receipt(content, rows, problems)
+
+    check_routing(content, tsv_path, problems)
 
     if evidence_layers:
         check_confidence(content, entries, rows, problems, run_independence=bool(rows))

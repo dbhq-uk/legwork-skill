@@ -2,7 +2,7 @@
 
 ## Contents
 
-- [Which model](#which-model) - the carve-out, and why it is not unconditional
+- [Which model](#which-model) - where the choice is made
 - [The brief](#the-brief) - the template, verbatim, to fill and paste
 - [Why the last line is the last line](#why-the-last-line-is-the-last-line)
 - [When the return comes back](#when-the-return-comes-back) - what to check before logging any of it
@@ -20,20 +20,8 @@ honest, because each agent only ever writes its own angle.
 
 ## Which model
 
-Retrieval is mechanical, so it does not need the orchestrator's model - but this
-is not unconditional, and getting it wrong quietly costs recall.
-
-- **Snippet gathering, SERP triage, pinning a figure on a page you already know
-  about**: a cheap model is fine. Pass the override explicitly every time; never
-  let a subagent inherit the session model by accident.
-- **Deep-level primary-source work, and anything that rebuilds an enumeration**
-  (every competitor, every plan, every release): use the orchestrator's model.
-  Rebuilding a list means opening a dozen pages and keeping every figure exact
-  across all of them, and small models drop rows on exactly that task while
-  reporting success.
-
-The tell is the *shape* of the angle, not its importance. "What does Acme charge"
-is cheap. "What does every vendor in this segment charge" is not.
+`route.py` chooses it for each angle, and `SKILL.md` says what to do with the answer.
+Why a list angle starts higher than a narrow one is in [ladder.md](./ladder.md).
 
 ## The brief
 

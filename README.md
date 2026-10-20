@@ -150,7 +150,11 @@ On any failure the wrapper emits JSON to stderr and exits non-zero, and the skil
 
 Scrapes are capped at `--max-chars 8000` by policy (the wrapper's own default is 20000). A research run reads dozens of pages and almost none of them need twenty thousand characters in context to yield the sentence you are after.
 
-Retrieval subagents run on a cheaper model than the orchestrator and return structured evidence only - `{url, kind, angle, date, title, quote}` - never prose, and never a transcript pasted into the synthesis. One agent per search angle, which also keeps the angle attribution honest.
+Retrieval subagents return structured evidence only - `{url, kind, angle, date, title, quote}` - never prose, and never a transcript pasted into the synthesis. One agent per search angle, which also keeps the angle attribution honest.
+
+## Routing and local models
+
+By default retrieval runs on the models the host picks. A `legwork.toml` turns that into a ladder: a local model on any OpenAI-compatible endpoint at rung 0, then Haiku, Sonnet and Opus. `route.py` starts each angle on the cheapest rung that suits it, `escalate.py` sends a weak result one rung up, and `localrun.py` runs the local rung. Search and fetch plug-ins, a token and cash budget, and a `local_only` profile that keeps everything on your own network live in the same file. The checks never change: the source log, the quote check, the independence check and the gate run on every run, whatever model did the work. See [`reference/ladder.md`](skills/legwork/reference/ladder.md).
 
 ## Output
 
@@ -193,6 +197,7 @@ All standard library only, Python 3.9+.
 | `finish.py --report P --level L` | Gate, staleness sweep and index filing in one call |
 | `index.py add \| list` | The research index across runs |
 | `matrix.py check --report P` | Comparison-matrix completeness |
+| `route.py`, `escalate.py`, `localrun.py`, `providers.py`, `components.py`, `config.py` | The optional model ladder: where an angle starts, whether to go up a rung, a local-model runner, search and fetch plug-ins, what each part cost, and `legwork.toml` (see [Routing and local models](#routing-and-local-models)) |
 | `bd_search.py` | Bright Data fallback: SERP on a second engine, intent search, scrape, browser render, pipelines |
 
 ## Tests

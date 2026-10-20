@@ -229,3 +229,34 @@ Depth now changes three things - how hard the run tries to disprove itself, how
 many angles it takes, and whether it reaches primary sources or settles for
 commentary. Length belongs to the format. A question fully answered in 3,000 words
 ships at 3,000 words.
+
+## Routing is decided by a script, and the checks are fixed
+
+Retrieval does not need the strongest model on every angle. The first rule for
+it was prose in `SKILL.md`: cheap model for a narrow fact, your own model for a
+list. It was the kind of rule this skill keeps finding is not followed, and it
+had never been measured here. `route.py` now decides, from the wording of the
+angle, and the host only carries out the answer. A model call (Jev, when a key
+is set) may judge the shape, but the rules decide when it is down, and the
+output says which one did.
+
+The reason a list starts higher is specific. A small model asked for every
+vendor in a segment fills the list from one aggregator page and reports success.
+The result looks complete and rests on one voice. So there is a second script,
+`escalate.py`, that does not trust the first: it calls a round weak when too few
+quotes appear in their saved page text, a list names too few entities, every
+opened source on a list is one party, or no gaps came back. A weak round goes
+one rung up. That check, not the starting rung, is what makes it safe to start
+low, and it is why `localrun.py` makes no attempt to prop up a weak local model.
+The model is allowed to be weaker. The result is not allowed to stay weak
+unnoticed.
+
+The config can choose who does the work and how much to spend. It cannot choose
+how much checking happens. `config.py` refuses any key that names the source
+log, the quote check, the independence check, the gate or the receipt, and any
+`skip_`, `disable_` or `no_` key, so a project file cannot make the gate easier
+to pass. A plug-in provider is the same worry from another side: a
+`legwork.toml` in a cloned repository is untrusted input that can name a
+command. Plug-ins run only from a config the user passed explicitly or one whose
+hash they have trusted, and what a plug-in returns is a lead or page text that
+goes through the same saving and quote check as any page.

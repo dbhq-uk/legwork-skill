@@ -108,7 +108,7 @@ into the same unenforced ritual it was meant to replace. A change to Frame,
 Gather, Challenge or the gate does need one, because those are the parts whose
 failure is invisible in the output.
 
-Six cases is the working set, above Anthropic's floor of three. Grow it when a
+Seven cases is the working set, above Anthropic's floor of three. Grow it when a
 new failure is observed in a real run, not on a schedule.
 
 ## What these cases cover
@@ -121,6 +121,7 @@ new failure is observed in a real run, not on a schedule.
 | 4 | `return-nothing-rather-than-hedged-length` | Padding when nothing cleared the floor |
 | 5 | `open-the-page-rather-than-citing-the-snippet` | A report resting on pages nobody opened |
 | 6 | `get-through-a-blocked-primary-source` | A block that left no trace, so nobody could see how far the run got |
+| 7 | `route-each-angle-and-escalate-a-weak-round` | A model choice left to the orchestrator's memory, so a routing script nobody calls changes nothing |
 
 Cases 5 and 6 measure **retrieval reach**, which the first four assume rather
 than test. They were added on 2026-09-06 after the fetch logs of seven runs were
@@ -128,6 +129,9 @@ read: 215 rows, of which one carried a numeric token and 45 were search results
 cited as though they were pages. Both failures had survived two rounds of
 hardening aimed at evidence quality, because nothing in the log recorded what
 retrieval had actually done.
+
+Case 7 needs a `legwork.toml` in the working directory. It scores what the host
+runs and in what order, so no model has to answer behind a rung.
 
 Case 1 is the most important. It measures whether the machinery runs at all,
 and every other case's result is uninterpretable if it does not.

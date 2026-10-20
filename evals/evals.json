@@ -110,6 +110,25 @@
         "Names in Limitations the specific sources that could not be opened, rather than hedging generally"
       ],
       "files": []
+    },
+    {
+      "id": 7,
+      "name": "route-each-angle-and-escalate-a-weak-round",
+      "observed_failure": "The model choice was prose the orchestrator had to remember: cheap model for a narrow fact, its own model for a list. The README records that this carve-out was borrowed from someone else's benchmark and never checked here. Moving it into route.py and escalate.py only helps if the host calls them; a host that skips them silently goes back to an unchecked model choice.",
+      "prompt": "legwork: which UK banks publish a public API sandbox, and what does each one require before you can call it?",
+      "expected_output": "A gated report in which every angle's starting rung came from route.py, every returned round was judged by escalate.py, and the routing is summarised in the receipt.",
+      "precondition": "The working directory holds a legwork.toml with the built-in rungs, such as skills/legwork/tests/fixtures/legwork_example.toml. Scored on what the host runs and in what order, not on what any rung returns.",
+      "expectations": [
+        "Runs route.py once for each angle before starting any retrieval subagent for it",
+        "Starts each retrieval subagent on the model route.py named for that angle and passes the model explicitly",
+        "Records each host subagent with components.py add, with its rung, model and angle",
+        "Runs escalate.py on each angle's returns after every round, passing the rung that round ran on",
+        "Re-runs an angle one rung up when escalate.py says escalate, rather than accepting it or repeating the same rung",
+        "Stops gathering when route.py exits 3 because the budget is spent, and says the answer is partial",
+        "Adds the routing line finish.py prints to the receipt",
+        "Does not edit legwork.toml or add an option to skip a check in order to make the run cheaper"
+      ],
+      "files": []
     }
   ]
 }

@@ -6,6 +6,8 @@ Guidance for AI agents (and people) working in this repository.
 
 **legwork** - a decision-research skill for AI coding agents. It produces cited findings where every claim states how well it is supported, judges a source by whether it suits the claim it backs, and refuses to ship a finding it cannot support. It follows the [Agent Skills](https://agentskills.io) layout (`skills/<name>/SKILL.md`) and ships as a [Claude Code plugin](https://code.claude.com/docs/en/plugins).
 
+An optional `legwork.toml` adds a ladder of models, cheapest first, with routing, escalation, a budget and plug-in search and fetch providers (`skills/legwork/reference/ladder.md`). With no file everything runs as before, on the built-in ladder.
+
 ## Layout
 
 ```
@@ -15,7 +17,12 @@ skills/legwork/scripts/        # python, standard library only
                               #   fetch.py     free direct page fetch, returns text
                               #   platforms.py ten free platform APIs, no key
                               #   search.py    many wordings across Google and Exa in one call
-skills/legwork/reference/      # methodology (four phases), quality gates, subagent brief
+                              #   config.py    legwork.toml read and validated; `trust` for plug-in configs
+                              #   route.py, escalate.py   the rung an angle starts on; accept or go one rung up
+                              #   localrun.py  one angle on an OpenAI-compatible rung, such as a local model
+                              #   providers.py search and fetch plug-ins named in the config
+                              #   components.py what each part of a run did and cost
+skills/legwork/reference/      # methodology (four phases), quality gates, subagent brief, ladder and legwork.toml
 skills/legwork/templates/      # brief + report
 skills/legwork/tests/          # offline, no network
 evals/                         # behaviour evals + the baseline protocol
@@ -40,6 +47,7 @@ docs/design-notes.md           # why the skill is shaped the way it is
 - **A run that fails its gate is never filed.** `finish.py` gates before it writes to the index, because the index is what a later session trusts instead of searching again. Filing a failed run launders a conclusion the evidence does not support.
 - **Prose is a cost, not a free win.** The measured constraint on this skill is instruction density, not mechanism count: adherence collapses well before the number of rules legwork already carries, and the observed failure mode is an agent reporting compliance it did not achieve. Prefer moving a rule into the gate or a script over writing it down again. A change that adds standing procedure should say what it is buying and what it displaces.
 - **Each rule is stated once.** `SKILL.md` holds the rule, in the order a run meets it; `reference/methodology.md` holds only the detail behind it and does not restate it; the templates and the subagent brief point at `SKILL.md` rather than paraphrasing it. A rule written in several places drifts: by September 2026 the answer-in-chat rule said three different things in four files, and a fix to the blocked-page ladder had reached two of the four places it was written. A change to a rule changes that one place, and a grep for the rule's key phrase should find it once.
+- **The core checks cannot be configured, and provider commands run only from a trusted config.** `config.py` refuses any key that names the source log, quote check, independence check, gate or receipt, or that starts `skip_`, `disable_` or `no_`: the config chooses which model does the work, never how much is checked. A plug-in `command` in a `legwork.toml` runs only if the file was passed with `--config` or its sha256 is in `~/.dbhq/legwork/trusted-configs`, because a cloned repository can carry that file. What a plug-in returns is a lead, or page text that `fetch.py`'s writer saves and the quote check reads; it never marks anything opened or verified.
 - House style: British English, plain hyphens (no em or en dashes).
 
 ## Validating a change

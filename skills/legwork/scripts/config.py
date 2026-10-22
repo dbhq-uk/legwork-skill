@@ -81,12 +81,12 @@ class Rung:
     max_concurrency: int = 1
 
 
-# Prices are list prices per million tokens at the time of writing. They only
+# Prices are list prices per million tokens, checked 22 October 2026. They only
 # drive the cash budget and the receipt line; set your own in the file.
 BUILTIN_RUNGS = (
-    Rung(1, 'haiku', 'claude', 'haiku', price_in=1.0, price_out=5.0),
-    Rung(2, 'sonnet', 'claude', 'sonnet', price_in=3.0, price_out=15.0),
-    Rung(3, 'opus', 'claude', 'opus', price_in=5.0, price_out=25.0),
+    Rung(1, 'haiku', 'claude', 'haiku', price_in=0.1, price_out=0.5),
+    Rung(2, 'sonnet', 'claude', 'sonnet', price_in=2.0, price_out=10.0),
+    Rung(3, 'opus', 'claude', 'opus', price_in=4.0, price_out=20.0),
 )
 
 ROUTING_DEFAULTS = {

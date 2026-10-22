@@ -70,24 +70,24 @@ number = 1
 name = "haiku"
 kind = "claude"
 model = "haiku"
-price_in = 1.0
-price_out = 5.0
+price_in = 0.1
+price_out = 0.5
 
 [[rungs]]
 number = 2
 name = "sonnet"
 kind = "claude"
 model = "sonnet"
-price_in = 3.0
-price_out = 15.0
+price_in = 2.0
+price_out = 10.0
 
 [[rungs]]
 number = 3
 name = "opus"
 kind = "claude"
 model = "opus"
-price_in = 5.0
-price_out = 25.0
+price_in = 4.0
+price_out = 20.0
 
 [routing]
 list_start = 2
@@ -118,6 +118,8 @@ extends = "cheap"
 jev = false
 max_escalation_rung = 2
 ```
+
+The prices in the example are examples, in dollars per million tokens: check them against the provider's pricing page before you rely on them (last checked 22 October 2026 against the Anthropic API pricing page).
 
 ## Every key and its default
 

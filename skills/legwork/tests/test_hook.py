@@ -330,3 +330,31 @@ def test_an_unmapped_repo_does_not_read_the_machine_root(tmp_path):
     home = tmp_path / 'home'
     (home / '.research').mkdir(parents=True)
     assert str(home / '.research' / 'myrepo') not in hook.output_bases(str(repo))
+
+
+def test_a_linked_worktree_uses_the_main_worktrees_mapping(tmp_path):
+    """In a linked worktree the toplevel folder has an unrelated name, so the
+    mapping is keyed on the main worktree's folder name instead."""
+    repo = tmp_path / 'myrepo'
+    repo.mkdir()
+    git_run(repo, 'init', '-q', '-b', 'main')
+    git_run(repo, 'commit', '-q', '--allow-empty', '-m', 'init')
+    linked = tmp_path / 'random-name-123'
+    added = git_run(repo, 'worktree', 'add', '-q', str(linked), '-b', 'side')
+    assert added.returncode == 0, added.stderr
+    archive = tmp_path / 'archive' / 'docs' / 'research'
+    archive.mkdir(parents=True)
+    home = tmp_path / 'home'
+    (home / '.research').mkdir(parents=True)
+    (home / '.research' / 'myrepo').symlink_to(archive)
+
+    old_home = os.environ.get('HOME')
+    os.environ['HOME'] = str(home)
+    try:
+        assert str(home / '.research' / 'myrepo') in hook.output_bases(str(linked))
+        assert str(home / '.research' / 'myrepo') in hook.output_bases(str(repo))
+    finally:
+        if old_home is None:
+            del os.environ['HOME']
+        else:
+            os.environ['HOME'] = old_home

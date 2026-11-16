@@ -68,8 +68,16 @@ def output_bases(cwd):
         if root.returncode == 0 and root.stdout.strip():
             top = root.stdout.strip()
             # Opt-in machine-level root: ~/.research/<repo-name>, as in SKILL.md.
-            bases.append(os.path.join(os.path.expanduser('~'), '.research',
-                                      os.path.basename(top)))
+            # The name comes from the main worktree, so every linked worktree
+            # of a repo maps to the same folder.
+            name = os.path.basename(top)
+            listing = subprocess.run(['git', 'worktree', 'list', '--porcelain'],
+                                     cwd=cwd, capture_output=True, text=True,
+                                     timeout=5)
+            first = listing.stdout.split('\n', 1)[0]
+            if listing.returncode == 0 and first.startswith('worktree '):
+                name = os.path.basename(first[len('worktree '):]) or name
+            bases.append(os.path.join(os.path.expanduser('~'), '.research', name))
             bases.append(os.path.join(top, 'docs', 'research'))
     except (OSError, subprocess.SubprocessError):
         pass

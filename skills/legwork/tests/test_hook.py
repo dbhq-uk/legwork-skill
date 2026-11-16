@@ -293,3 +293,40 @@ def test_outside_a_git_repo_it_falls_back_to_mtime(tmp_path):
     build_run(tmp_path, 'Loose_Research_20260818', FAILING)
     payload = json.loads(run_hook(tmp_path).stdout)
     assert payload['decision'] == 'block'
+
+
+# ---------------------------------------------------------------------------
+# Opt-in machine-level research root: ~/.research/<repo-name>
+# ---------------------------------------------------------------------------
+
+def test_a_run_under_a_mapped_research_root_still_blocks(tmp_path):
+    """A machine can route one repo's research elsewhere with a symlink at
+    ~/.research/<repo-name>. The hook must look there, or a failing run in the
+    mapped folder would end the turn unchecked."""
+    repo = tmp_path / 'myrepo'
+    repo.mkdir()
+    git_run(repo, 'init', '-q', '-b', 'main')
+    archive = tmp_path / 'archive' / 'docs' / 'research'
+    build_run(archive.parent.parent, 'Mapped_Research_20260812', FAILING)
+    home = tmp_path / 'home'
+    (home / '.research').mkdir(parents=True)
+    (home / '.research' / 'myrepo').symlink_to(archive)
+
+    env = dict(os.environ, HOME=str(home), LEGWORK_SKILL_DIR=SKILL_ROOT,
+               LEGWORK_DEFAULT_MODE='deep')
+    env.pop('LEGWORK_OUTPUT', None)
+    result = subprocess.run(
+        [sys.executable, HOOK],
+        input=json.dumps({'cwd': str(repo), 'stop_hook_active': False}),
+        capture_output=True, text=True, env=env, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)['decision'] == 'block'
+
+
+def test_an_unmapped_repo_does_not_read_the_machine_root(tmp_path):
+    repo = tmp_path / 'myrepo'
+    repo.mkdir()
+    git_run(repo, 'init', '-q', '-b', 'main')
+    home = tmp_path / 'home'
+    (home / '.research').mkdir(parents=True)
+    assert str(home / '.research' / 'myrepo') not in hook.output_bases(str(repo))

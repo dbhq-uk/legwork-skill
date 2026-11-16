@@ -60,9 +60,20 @@ section for a step when you reach it, not all of it up front.
 
 ```bash
 TODAY=$(date -u +%Y-%m-%d); echo "$TODAY"
-OUTPUT_BASE="${LEGWORK_OUTPUT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)/docs/research}"
+ROOT=$(git rev-parse --show-toplevel 2>/dev/null)
+OUTPUT_BASE="${LEGWORK_OUTPUT:-}"
+if [ -z "$OUTPUT_BASE" ] && [ -n "$ROOT" ] && [ -d "$HOME/.research/$(basename "$ROOT")" ]; then
+  OUTPUT_BASE="$HOME/.research/$(basename "$ROOT")"   # opt-in machine-level root
+fi
+OUTPUT_BASE="${OUTPUT_BASE:-${ROOT:-$PWD}/docs/research}"
 python3 ${CLAUDE_SKILL_DIR}/scripts/index.py list --base "$OUTPUT_BASE"
 ```
+
+The output base is `$LEGWORK_OUTPUT` if set, else `~/.research/<repo-name>` if
+that directory (or symlink) exists, else `<repo>/docs/research`. The middle step
+is opt-in: a machine points one repo's research at a bigger disk or a separate
+archive repo with `ln -s /path/to/archive/docs/research ~/.research/<repo-name>`.
+A repo with no such entry keeps its research in the repo.
 
 **Use that date string, never your own sense of the year.** It goes in the
 folder name, in every query about dated material, and in every subagent brief.

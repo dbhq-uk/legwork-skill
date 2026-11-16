@@ -66,7 +66,11 @@ def output_bases(cwd):
         root = subprocess.run(['git', 'rev-parse', '--show-toplevel'], cwd=cwd,
                               capture_output=True, text=True, timeout=5)
         if root.returncode == 0 and root.stdout.strip():
-            bases.append(os.path.join(root.stdout.strip(), 'docs', 'research'))
+            top = root.stdout.strip()
+            # Opt-in machine-level root: ~/.research/<repo-name>, as in SKILL.md.
+            bases.append(os.path.join(os.path.expanduser('~'), '.research',
+                                      os.path.basename(top)))
+            bases.append(os.path.join(top, 'docs', 'research'))
     except (OSError, subprocess.SubprocessError):
         pass
     bases.append(os.path.join(cwd, 'docs', 'research'))

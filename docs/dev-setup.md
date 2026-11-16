@@ -54,4 +54,4 @@ Everything works without this. You lose only fallback scraping of bot-blocked pa
 
 ## Where output goes
 
-Runs write to `$LEGWORK_OUTPUT`, else `<git-root>/docs/research/`, else `$PWD/docs/research/`. That means a run started inside this repo lands in `docs/research/` - which is gitignored, so your own research output never ends up in a commit.
+Runs write to `$LEGWORK_OUTPUT`, else `~/.research/<repo-name>` if that directory or symlink exists (opt-in, see the README), else `<git-root>/docs/research/`, else `$PWD/docs/research/`. That means a run started inside this repo lands in `docs/research/` - which is gitignored, so your own research output never ends up in a commit.

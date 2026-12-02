@@ -154,7 +154,7 @@ Retrieval subagents run on a cheaper model than the orchestrator and return stru
 
 ## Output
 
-Written to `<output-base>/[Topic]_Research_[YYYYMMDD]/`, where `<output-base>` is `$LEGWORK_OUTPUT`, else `<git-root>/docs/research/`, else `$PWD/docs/research/`.
+Written to `<output-base>/[Topic]_Research_[YYYYMMDD]/`, where `<output-base>` is `$LEGWORK_OUTPUT`, else `~/.research/<repo-name>` (the main worktree's folder name) if that directory or symlink exists, else `<git-root>/docs/research/`, else `$PWD/docs/research/`. The `~/.research/<repo-name>` step is opt-in: create it (for example `ln -s /big/disk/archive/docs/research ~/.research/myrepo`) to route one repo's research to a bigger disk or a separate archive repo. Repos with no mapping keep research in the repo.
 
 Two files, sharing the folder's base name so they group and sort together:
 

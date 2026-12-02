@@ -85,8 +85,16 @@ def output_bases(cwd):
     return [b for b in dict.fromkeys(bases) if os.path.isdir(b)]
 
 
-def _git(args, cwd, timeout=5):
-    """Run git, returning stdout, or None if git could not answer."""
+def _git(args, cwd, timeout=30):
+    """Run git, returning stdout, or None if git could not answer.
+
+    The timeout is generous on purpose. In a freshly made worktree every file's
+    mtime is new, so the first `git status` re-hashes the tree to refresh the
+    index, and on a busy box that took longer than the old 5 s. A timeout returns
+    None, None is read as "block", and committed reports from weeks ago were
+    gated as this session's work - a different set on each stop, whichever calls
+    happened to time out. Seen 2026-10-05 in a ScentVerdict worktree.
+    """
     try:
         result = subprocess.run(['git'] + args, cwd=cwd, capture_output=True,
                                 text=True, timeout=timeout)

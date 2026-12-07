@@ -93,6 +93,30 @@ def test_filing_twice_updates_the_row_rather_than_adding_one(run_dir, monkeypatc
     assert entries[0]['one_liner'] == 'Revised conclusion'
 
 
+def test_a_passing_run_files_its_folder_entry_too(run_dir, monkeypatch):
+    base, report = run_dir('valid_report')
+    monkeypatch.setattr('sys.argv', ['finish', '--report', report, '--level', 'deep',
+                                     '--topic', 'A settled question',
+                                     '--one-liner', 'It settles this way'])
+    with pytest.raises(SystemExit):
+        finish.main()
+    assert os.path.isfile(index_module.entry_path(base, 'Topic_Research_20260812'))
+
+
+def test_entry_only_never_writes_an_index_md_at_a_staging_root(run_dir, monkeypatch):
+    """A mover copies everything under a staging root to the archive, so an
+    index.md written there would overwrite the archive's own."""
+    base, report = run_dir('valid_report')
+    monkeypatch.setattr('sys.argv', ['finish', '--report', report, '--level', 'deep',
+                                     '--entry-only', '--topic', 'A settled question',
+                                     '--one-liner', 'It settles this way'])
+    with pytest.raises(SystemExit) as exit_info:
+        finish.main()
+    assert exit_info.value.code == 0
+    assert not os.path.exists(index_module.index_path(base))
+    assert [e['folder'] for e in index_module.read_all([base])] == ['Topic_Research_20260812']
+
+
 def test_a_passing_run_without_a_topic_is_left_unfiled(run_dir, monkeypatch):
     base, report = run_dir('valid_report')
     monkeypatch.setattr('sys.argv', ['finish', '--report', report, '--level', 'deep'])

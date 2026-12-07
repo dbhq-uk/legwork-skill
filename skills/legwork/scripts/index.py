@@ -19,10 +19,16 @@ folder is stamped once and never moves. Upserting on the folder is what makes a
 refresh update its row in place instead of leaving two rows competing to describe
 the same report.
 
+Each run folder also carries its own entry, `index-entry.json`, so the row
+travels with the folder. That is what lets a machine write runs to a local
+staging root and move finished folders to an archive overnight: the staging root
+never holds an `index.md` (a mover would copy it over the archive's), and
+`list` reads both roots, merging `index.md` rows with the folder entries.
+
 CLI:
     index.py add  --base DIR --folder NAME --topic "..." --one-liner "..." \\
-                  [--level standard] [--verified YYYY-MM-DD]
-    index.py list --base DIR [--stale-days 90] [--format table|json]
+                  [--level standard] [--verified YYYY-MM-DD] [--entry-only]
+    index.py list --base DIR [--base DIR ...] [--stale-days 90] [--format table|json]
 
 Stdlib only. Runs on any python3 >= 3.9.
 """
@@ -40,6 +46,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sources import parse_date  # noqa: E402
 
 INDEX_FILENAME = 'index.md'
+ENTRY_FILENAME = 'index-entry.json'
 
 COLUMNS = ('topic', 'folder', 'level', 'verified', 'one_liner')
 HEADINGS = ('Topic', 'Folder', 'Level', 'Last verified', 'One-liner')
@@ -150,6 +157,61 @@ def write_index(base, entries):
         handle.write(render_index(entries))
 
 
+def entry_path(base, folder):
+    return os.path.join(base, folder, ENTRY_FILENAME)
+
+
+def write_entry(base, entry):
+    """The run's own row, kept inside its folder so it moves with the folder."""
+    cleaned = {column: _clean(entry.get(column, '')) for column in COLUMNS}
+    path = entry_path(base, cleaned['folder'])
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as handle:
+        json.dump(cleaned, handle, indent=2)
+        handle.write('\n')
+    return cleaned
+
+
+def read_folder_entries(base):
+    """Rows from every `<base>/<folder>/index-entry.json`, oldest folder first."""
+    if not os.path.isdir(base):
+        return []
+    found = []
+    for name in sorted(os.listdir(base)):
+        path = entry_path(base, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding='utf-8') as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        row = {column: _clean(data.get(column, '')) for column in COLUMNS}
+        row['folder'] = name  # the folder is the identity, whatever the file says
+        found.append(row)
+    return found
+
+
+def read_all(bases):
+    """Every run under every base: `index.md` rows, then folder entries.
+
+    Keyed on the folder. A folder entry replaces an `index.md` row for the same
+    folder unless the row was verified later, so a refresh filed only as a
+    folder entry is never hidden behind the archive's older row.
+    """
+    merged = []
+    for base in bases:
+        for row in read_index(base) + read_folder_entries(base):
+            for position, existing in enumerate(merged):
+                if existing.get('folder') == row.get('folder'):
+                    if (row.get('verified') or '') >= (existing.get('verified') or ''):
+                        merged[position] = row
+                    break
+            else:
+                merged.append(row)
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -163,23 +225,27 @@ def cmd_add(args):
         'verified': args.verified or datetime.now(timezone.utc).date().isoformat(),
         'one_liner': args.one_liner,
     }
-    entries = read_index(args.base)
-    existed = any(e.get('folder') == _clean(args.folder) for e in entries)
-    write_index(args.base, upsert(entries, entry))
+    existed = any(e.get('folder') == _clean(args.folder) for e in read_all([args.base]))
+    write_entry(args.base, entry)
+    written = entry_path(args.base, _clean(args.folder))
+    if not args.entry_only:
+        write_index(args.base, upsert(read_index(args.base), entry))
+        written = index_path(args.base)
     print(json.dumps({'status': 'refreshed' if existed else 'added',
-                      'folder': entry['folder'], 'index': index_path(args.base)}))
+                      'folder': entry['folder'], 'index': written}))
 
 
 def cmd_list(args):
-    entries = read_index(args.base)
+    entries = read_all(args.base)
+    where = ' + '.join(args.base)
     stale = {id(entry) for entry in stale_entries(entries, days=args.stale_days)}
     if args.format == 'json':
         print(json.dumps([dict(entry, stale=id(entry) in stale) for entry in entries], indent=2))
         return
     if not entries:
-        print('no index at {} yet'.format(index_path(args.base)))
+        print('no runs indexed at {} yet'.format(where))
         return
-    print('{} run(s) indexed at {}'.format(len(entries), index_path(args.base)))
+    print('{} run(s) indexed at {}'.format(len(entries), where))
     for entry in entries:
         print('\n  {}{}'.format(entry.get('topic', ''), '   [STALE]' if id(entry) in stale else ''))
         print('    {}  ({}, last verified {})'.format(
@@ -199,9 +265,12 @@ def main():
                        help='What the run CONCLUDED, not what it was about')
     p_add.add_argument('--level', default='standard')
     p_add.add_argument('--verified', default='', help='ISO date; defaults to today')
+    p_add.add_argument('--entry-only', action='store_true',
+                       help='Write only the folder entry, not index.md (a staging root)')
 
     p_list = sub.add_parser('list', help='Show the index, flagging stale runs')
-    p_list.add_argument('--base', required=True)
+    p_list.add_argument('--base', required=True, action='append',
+                        help='Repeatable: a staging root and the archive it moves to')
     p_list.add_argument('--stale-days', type=int, default=DEFAULT_STALE_DAYS)
     p_list.add_argument('--format', default='table', choices=['table', 'json'])
 

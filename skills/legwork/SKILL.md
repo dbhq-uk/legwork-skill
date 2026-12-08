@@ -51,7 +51,7 @@ index gives you, and before any searching. It names the level and the path:
 
 ## The run
 
-Seven steps. Steps 3 and 4 interleave per finding rather than running one after
+Eight steps. Steps 3 and 4 interleave per finding rather than running one after
 the other: challenge a finding as soon as you have gathered it. The detail
 behind steps 2 to 5 is in [methodology.md](./reference/methodology.md). Read the
 section for a step when you reach it, not all of it up front.
@@ -68,7 +68,11 @@ if [ -z "$OUTPUT_BASE" ] && [ -n "$ROOT" ] && [ -d "$HOME/.research/$REPO" ]; th
   OUTPUT_BASE="$HOME/.research/$REPO"   # opt-in machine-level root
 fi
 OUTPUT_BASE="${OUTPUT_BASE:-${ROOT:-$PWD}/docs/research}"
-python3 ${CLAUDE_SKILL_DIR}/scripts/index.py list --base "$OUTPUT_BASE"
+WRITE_BASE="$OUTPUT_BASE"; ENTRY_ONLY=""
+if [ -z "${LEGWORK_OUTPUT:-}" ] && [ -n "$ROOT" ] && [ -d "$HOME/research/$REPO" ]; then
+  WRITE_BASE="$HOME/research/$REPO"; ENTRY_ONLY="--entry-only"   # opt-in local staging root
+fi
+python3 ${CLAUDE_SKILL_DIR}/scripts/index.py list --base "$WRITE_BASE" --base "$OUTPUT_BASE"
 ```
 
 The output base is `$LEGWORK_OUTPUT` if set, else `~/.research/<repo-name>` if
@@ -77,6 +81,13 @@ is opt-in: a machine points one repo's research at a bigger disk or a separate
 archive repo with `ln -s /path/to/archive/docs/research ~/.research/<repo-name>`.
 The repo name is that of the main worktree, so every linked worktree of a repo
 shares one mapping. A repo with no such entry keeps its research in the repo.
+
+`~/research/<repo-name>`, if it exists, is a second opt-in: a local staging root
+for a machine where a scheduled job moves finished run folders on to the output
+base, because writing to it directly is slow or unreliable (a network share
+that stalls). New runs are written there, and their index rows live only inside
+each run folder: an `index.md` in the staging root would be moved too, over the
+archive's own. `list` reads both roots.
 
 **Use that date string, never your own sense of the year.** It goes in the
 folder name, in every query about dated material, and in every subagent brief.
@@ -100,7 +111,7 @@ For a new run:
 
 ```bash
 BASE="[Topic]_Research_$(date -u +%Y%m%d)"
-OUT="$OUTPUT_BASE/$BASE"; mkdir -p "$OUT"
+OUT="$WRITE_BASE/$BASE"; mkdir -p "$OUT"
 ```
 
 The report is `$OUT/$BASE.md` and its fetch log is `$OUT/$BASE.tsv`. Any
@@ -109,7 +120,8 @@ supporting document keeps its own descriptive name inside the same folder.
 **A refresh updates the existing folder and file.** Set `BASE` and `OUT` to that
 folder; its date is when the run was created and does not change. Never create a
 second folder for the same question, or a reader acts on whichever one they
-opened. Then:
+opened. A run already moved out of the staging root is copied back into
+`$WRITE_BASE` and refreshed there; the next move puts it back. Then:
 
 1. `python3 ${CLAUDE_SKILL_DIR}/scripts/sources.py resume --tsv "$OUT/$BASE.tsv"`
    lists the angles already worked and the pages already fetched. Work the
@@ -438,7 +450,7 @@ foot of [report_template.md](./templates/report_template.md):
 ### 6. Finish
 
 ```bash
-python3 ${CLAUDE_SKILL_DIR}/scripts/finish.py --report "$OUT/$BASE.md" --level standard \
+python3 ${CLAUDE_SKILL_DIR}/scripts/finish.py --report "$OUT/$BASE.md" --level standard $ENTRY_ONLY \
   --topic "Outlook triage for small practices" \
   --one-liner "No native triage below E5; the gap is real but narrow"
 ```
@@ -470,7 +482,7 @@ on what you said. In this order:
    many more are in the file.
 4. What would change the answer, if a limitation or open question is
    load-bearing.
-5. The path to the file, last.
+5. The path to the file, then the step 8 offer.
 
 That is a handful of short paragraphs at every level. **Never paste the document
 into the conversation** - not a brief, not a report, not a section of one. If
@@ -481,6 +493,36 @@ question the findings answer, and give them as step 3 does.
 
 None of this changes the file: it is still the deliverable, and the gate still
 runs against it.
+
+### 8. Offer to capture it in the repo
+
+The run folder is working material, often outside the repo or moved off the
+machine, so a finding that should change what the project does is lost unless
+it reaches the repo. In the same reply, after the summary, offer to capture it.
+Skip this step when the run was not started inside a git repo.
+
+Work out what the finding means for the repo before offering anything:
+
+- Search the repo's docs for the topic and the decision it settles. A doc the
+  run contradicts, or would change, is a candidate edit.
+- Search open issues (`gh issue list --search "<terms>"`) for work the finding
+  opens, closes or changes.
+- Read the repo's `CLAUDE.md` or `AGENTS.md` for where docs and issues go, and
+  use its issue skill if it names one.
+
+Then propose each action with its target and the change:
+
+- **Edit an existing doc**: the file, the section and the new wording.
+- **Raise an issue, or comment on an open one**: the title and body, or the
+  comment.
+- **A new doc**: only when the finding has no home yet, at the path and in the
+  shape the repo already uses for that kind of doc.
+
+What goes into the repo stands on its own: the conclusion and the evidence that
+carries it, with confidence bands and the sources' own URLs. Never link to the
+run folder, which a reader of the repo may not be able to open. If nothing in
+the repo should change, say so in one line with the reason. Make the changes
+only on the user's go, then commit them under the repo's own rules.
 
 ## Scripts
 

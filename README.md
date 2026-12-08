@@ -154,7 +154,7 @@ Retrieval subagents run on a cheaper model than the orchestrator and return stru
 
 ## Output
 
-Written to `<output-base>/[Topic]_Research_[YYYYMMDD]/`, where `<output-base>` is `$LEGWORK_OUTPUT`, else `~/.research/<repo-name>` (the main worktree's folder name) if that directory or symlink exists, else `<git-root>/docs/research/`, else `$PWD/docs/research/`. The `~/.research/<repo-name>` step is opt-in: create it (for example `ln -s /big/disk/archive/docs/research ~/.research/myrepo`) to route one repo's research to a bigger disk or a separate archive repo. Repos with no mapping keep research in the repo.
+Written to `<output-base>/[Topic]_Research_[YYYYMMDD]/`, where `<output-base>` is `$LEGWORK_OUTPUT`, else `~/.research/<repo-name>` (the main worktree's folder name) if that directory or symlink exists, else `<git-root>/docs/research/`, else `$PWD/docs/research/`. The `~/.research/<repo-name>` step is opt-in: create it (for example `ln -s /big/disk/archive/docs/research ~/.research/myrepo`) to route one repo's research to a bigger disk or a separate archive repo. Repos with no mapping keep research in the repo. A second opt-in, `~/research/<repo-name>`, is a local staging root for a machine where a scheduled job moves finished run folders on to that base: new runs are written there, each run's index row lives inside its own folder, and the index listing reads both. After the answer, a run offers to capture the finding in the repo itself: an edit to an existing doc, an issue, or a new doc where nothing fits.
 
 Two files, sharing the folder's base name so they group and sort together:
 

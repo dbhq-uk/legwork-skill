@@ -73,6 +73,8 @@ def main():
     parser.add_argument('--format', default='auto', choices=['auto'] + list(check.FORMATS))
     parser.add_argument('--tsv', default=None)
     parser.add_argument('--base', default=None, help='Output base holding index.md; inferred from the report path')
+    parser.add_argument('--entry-only', action='store_true', dest='entry_only',
+                        help='File only the folder entry, not index.md (a staging root)')
     parser.add_argument('--topic', default=None)
     parser.add_argument('--one-liner', default=None, dest='one_liner')
     parser.add_argument('--claim-kind', action='append', dest='claim_kinds',
@@ -101,15 +103,17 @@ def main():
     filed = None
     if passed and args.topic:
         folder = os.path.basename(os.path.dirname(os.path.abspath(args.report)))
-        entries = index_module.read_index(base)
-        existed = any(e.get('folder') == folder for e in entries)
-        index_module.write_index(base, index_module.upsert(entries, {
+        existed = any(e.get('folder') == folder for e in index_module.read_all([base]))
+        entry = {
             'topic': args.topic,
             'folder': folder,
             'level': args.level,
             'verified': index_module.datetime.now(index_module.timezone.utc).date().isoformat(),
             'one_liner': args.one_liner or '',
-        }))
+        }
+        index_module.write_entry(base, entry)
+        if not args.entry_only:
+            index_module.write_index(base, index_module.upsert(index_module.read_index(base), entry))
         filed = {'status': 'refreshed' if existed else 'added', 'folder': folder}
 
     if args.json:

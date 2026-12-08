@@ -9,7 +9,8 @@ when the question is answered - a question fully answered in 3,000 words ships a
 3,000 words. Padding to a length band is the failure this format is most prone to.
 
 AFTER GATING: answer in the conversation as SKILL.md step 7 says - the receipt line,
-then the answer and each finding in your own plain words, then the file path. Never
+then the answer and each finding in your own plain words, then the file path - and
+end with the step 8 offer to capture the finding in the repo. Never
 paste this report, or any section of it, into the conversation.
 
 RECEIPT COUNTS: do not count them by hand. Run

@@ -123,3 +123,57 @@ def test_an_entry_with_an_unreadable_date_is_treated_as_stale():
     entries = [{'topic': 'T', 'folder': 'F', 'level': 'quick',
                 'verified': 'sometime', 'one_liner': 'x'}]
     assert index.stale_entries(entries, days=30, now=NOW) == entries
+
+
+# ---------------------------------------------------------------------------
+# Folder entries: a staging root that moves finished runs to an archive
+# ---------------------------------------------------------------------------
+
+def _entry(folder, verified='2026-08-01', one_liner='Concluded'):
+    return {'topic': 'T', 'folder': folder, 'level': 'standard',
+            'verified': verified, 'one_liner': one_liner}
+
+
+def test_a_folder_entry_lives_inside_its_run_folder(tmp_path):
+    """The row has to move with the folder, so it is written inside it."""
+    index.write_entry(str(tmp_path), _entry('Run_Research_20260801'))
+    assert (tmp_path / 'Run_Research_20260801' / index.ENTRY_FILENAME).is_file()
+    assert not (tmp_path / index.INDEX_FILENAME).exists()
+
+
+def test_listing_merges_a_staging_root_with_the_archive(tmp_path):
+    """A run still on local disk and runs already moved are one list."""
+    staging, archive = tmp_path / 'staging', tmp_path / 'archive'
+    archive.mkdir()
+    (archive / index.INDEX_FILENAME).write_text(TABLE)
+    index.write_entry(str(staging), _entry('New_Research_20260801'))
+    folders = [e['folder'] for e in index.read_all([str(staging), str(archive)])]
+    assert folders == ['New_Research_20260801', 'Outlook_Research_20260728',
+                       'Plugin_Research_20260714']
+
+
+def test_a_moved_folder_is_found_by_its_entry_when_the_archive_index_lacks_it(tmp_path):
+    archive = tmp_path / 'archive'
+    archive.mkdir()
+    (archive / index.INDEX_FILENAME).write_text(TABLE)
+    index.write_entry(str(archive), _entry('Moved_Research_20260801'))
+    folders = [e['folder'] for e in index.read_all([str(archive)])]
+    assert 'Moved_Research_20260801' in folders
+    assert len(folders) == 3
+
+
+def test_a_newer_folder_entry_wins_over_an_older_index_row(tmp_path):
+    """A refresh filed only as a folder entry must not hide behind the old row."""
+    archive = tmp_path / 'archive'
+    archive.mkdir()
+    (archive / index.INDEX_FILENAME).write_text(TABLE)
+    index.write_entry(str(archive), _entry('Plugin_Research_20260714', '2026-08-01', 'Refreshed'))
+    rows = {e['folder']: e for e in index.read_all([str(archive)])}
+    assert rows['Plugin_Research_20260714']['one_liner'] == 'Refreshed'
+    assert len(rows) == 2
+
+
+def test_an_unreadable_folder_entry_is_skipped_not_fatal(tmp_path):
+    (tmp_path / 'Broken_Research_20260801').mkdir()
+    (tmp_path / 'Broken_Research_20260801' / index.ENTRY_FILENAME).write_text('{not json')
+    assert index.read_all([str(tmp_path)]) == []

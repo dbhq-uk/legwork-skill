@@ -8,6 +8,7 @@ Shells out to the official Bright Data CLI (`brightdata` / `bdata`, package
 
     bd_search.py "query" -m general --engine bing --country gb --language en
     bd_search.py "<url>"  -m scrape --find "per user" --out page.txt
+    bd_search.py "<url>"  -m scrape --country gb    # what a UK visitor sees
     bd_search.py "<url>"  -m render                 # client-rendered pages
     bd_search.py "query"  -m discover --intent "..." # intent-ranked search
     bd_search.py "<url>"  -m pipeline --pipeline linkedin_job_listings
@@ -16,7 +17,7 @@ Shells out to the official Bright Data CLI (`brightdata` / `bdata`, package
 |---|---|---|
 | general, news, images, shopping | `brightdata search --type` | A second engine, or geo and language WebSearch cannot express |
 | discover | `brightdata discover --intent` | Two engines came back thin |
-| scrape | `brightdata scrape -f markdown` | fetch.py and WebFetch were both blocked |
+| scrape | `brightdata scrape -f markdown` | fetch.py and WebFetch were both blocked, or a render hit a challenge page |
 | render | `brightdata browser open/get/close` | The page is a client-rendered shell |
 | pipeline, reddit | `brightdata pipelines <name>` | A platform that blocks everything above; billed per record |
 
@@ -59,7 +60,12 @@ PIPELINE_MODES = {"reddit", "pipeline"}
 # caller believe it had searched a vertical. An unusable mode that says so beats
 # a usable one that lies.
 RETIRED_MODES = {"scholar", "academic", "patents", "people"}
-TIMEOUT_FAST = 90  # search + scrape
+TIMEOUT_FAST = 90  # search
+# Web Unlocker clears a challenge page by retrying on its own side, so one slow
+# attempt can run well past a search. A 90 s cap shared with search read that as
+# a block on a page the same call returned in 21 s on the next try.
+TIMEOUT_SCRAPE = 180
+SCRAPE_ATTEMPTS = 2
 TIMEOUT_RENDER = 120  # a browser session: open, get, close
 TIMEOUT_PIPELINE = 700  # `brightdata pipelines` polls (CLI default 600s + headroom)
 SETUP_HINT = "Run `brightdata login` (or set BRIGHTDATA_API_KEY) to authenticate."
@@ -111,8 +117,8 @@ def _classify_exit(stderr: str) -> int:
     return EXIT_AUTH if any(sub.lower() in s for sub in AUTH_ERROR_SUBSTRINGS) else 1
 
 
-def _run(cmd: list[str], timeout: int = TIMEOUT_FAST) -> str:
-    """Run the CLI and return stdout. On failure, _fail() with a useful code."""
+def _attempt(cmd: list[str], timeout: int) -> tuple[str, str, int]:
+    """Run the CLI once. Return (stdout, error, exit code); code 0 is success."""
     try:
         proc = subprocess.run(
             cmd,
@@ -122,15 +128,23 @@ def _run(cmd: list[str], timeout: int = TIMEOUT_FAST) -> str:
             check=False,
         )
     except subprocess.TimeoutExpired:
-        _fail(f"Bright Data CLI timed out after {timeout}s")
+        return "", f"Bright Data CLI timed out after {timeout}s", 1
     except OSError as e:
-        _fail(f"failed to invoke Bright Data CLI: {e}")
+        return "", f"failed to invoke Bright Data CLI: {e}", 1
     if proc.returncode != 0:
         msg = (proc.stderr or proc.stdout or "").strip() or f"exit {proc.returncode}"
         code = _classify_exit(msg)
         hint = f" {SETUP_HINT}" if code == EXIT_AUTH else ""
-        _fail(f"Bright Data CLI failed: {msg[:400]}{hint}", code=code)
-    return proc.stdout
+        return "", f"Bright Data CLI failed: {msg[:400]}{hint}", code
+    return proc.stdout, "", 0
+
+
+def _run(cmd: list[str], timeout: int = TIMEOUT_FAST) -> str:
+    """Run the CLI and return stdout. On failure, _fail() with a useful code."""
+    out, err, code = _attempt(cmd, timeout)
+    if code:
+        _fail(err, code=code)
+    return out
 
 
 def _normalize_serp(parsed: dict, count: int) -> list[dict]:
@@ -222,6 +236,10 @@ def run_serp(args) -> None:
 _CLI_USAGE_RE = re.compile(r"^\s*Usage:\s+brightdata\b", re.M)
 
 
+def _page_text(body: str) -> str:
+    return html_to_text(body) if "<" in body[:400] else body.strip()
+
+
 def _emit_page(args, target, body) -> None:
     """Clean, window, cap, and write the sidecar fetch.py's consumers expect.
 
@@ -235,7 +253,7 @@ def _emit_page(args, target, body) -> None:
     # the page.
     if _CLI_USAGE_RE.search(body[:400]):
         _fail(f"the CLI returned usage text rather than page content for {target[:80]}")
-    text = html_to_text(body) if "<" in body[:400] else body.strip()
+    text = _page_text(body)
     passages = find_windows(text, args.find, args.window, args.max_hits) if args.find else []
     capped = text[: args.max_chars] if args.max_chars and len(text) > args.max_chars else text
     out_path = args.out or default_out_path(target)
@@ -276,7 +294,23 @@ def run_content(args) -> None:
         cmd.extend(["--country", args.country])
     if args.zone:
         cmd.extend(["--zone", args.zone])
-    _emit_page(args, target, _run(cmd))
+    # One more attempt before the page is called blocked: a timeout, an ordinary
+    # CLI failure or a challenge page from the Unlocker is often gone on the
+    # next try. Auth and quota failures are not retried; they will not change.
+    body, err, code = "", "", 1
+    for attempt in range(1, SCRAPE_ATTEMPTS + 1):
+        body, err, code = _attempt(cmd, TIMEOUT_SCRAPE)
+        if code == EXIT_AUTH:
+            _fail(err, code=code)
+        if code == 0 and classify(_page_text(body), 200, body)[0] == "ok":
+            break
+        if attempt < SCRAPE_ATTEMPTS:
+            print(json.dumps({"provider": "brightdata", "retry": attempt,
+                              "reason": err or "challenge page or empty shell"}),
+                  file=sys.stderr)
+    if code:
+        _fail(err, code=code)
+    _emit_page(args, target, body)
 
 
 def run_render(args) -> None:
@@ -435,7 +469,9 @@ def main() -> None:
     p.add_argument("-m", "--mode", default="general")
     p.add_argument("-c", "--count", type=int, default=10)
     p.add_argument("--json", action="store_true", help="accepted for compat; output is always JSON")
-    p.add_argument("--country", default=os.environ.get("BD_COUNTRY"))
+    p.add_argument("--country", default=os.environ.get("BD_COUNTRY"),
+                   help="two-letter country to search or fetch from; scrape and render "
+                        "see the page a visitor there sees (prices, currency, shops)")
     p.add_argument("--language", default=os.environ.get("BD_LANGUAGE"),
                    help="two-letter language code for SERP and discover")
     p.add_argument("--engine", default=None, choices=["google", "bing"],

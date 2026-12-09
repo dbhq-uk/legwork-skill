@@ -292,6 +292,82 @@ def test_a_paid_fetch_of_a_real_page_still_succeeds(monkeypatch, capsys, tmp_pat
     assert payload['verdict'] == 'ok'
 
 
+# ---------------------------------------------------------------------------
+# Scrape: one slow or challenged Unlocker attempt is not a block
+# ---------------------------------------------------------------------------
+
+REAL_PAGE = '<html><body><p>' + 'Team plan: 30 US dollars per user per month. ' * 20 + '</p></body></html>'
+
+
+def test_a_scrape_asks_from_the_country_it_was_given(monkeypatch, capsys, tmp_path):
+    recorder = _Recorder(REAL_PAGE)
+    run(monkeypatch, capsys, ['https://shop.example/item', '-m', 'scrape', '--country', 'gb',
+                              '--out', str(tmp_path / 'p.txt')], recorder)
+    cmd = recorder.calls[0]
+    assert cmd[1:3] == ['scrape', 'https://shop.example/item']
+    assert cmd[cmd.index('--country') + 1] == 'gb'
+
+
+def test_a_scrape_has_a_longer_timeout_than_a_search(monkeypatch, capsys, tmp_path):
+    timeouts = []
+
+    def recorder(cmd, **kwargs):
+        timeouts.append(kwargs['timeout'])
+        return subprocess.CompletedProcess(cmd, 0, stdout=REAL_PAGE, stderr='')
+    run(monkeypatch, capsys, ['https://acme.example/x', '-m', 'scrape',
+                              '--out', str(tmp_path / 'p.txt')], recorder)
+    assert timeouts == [bd_search.TIMEOUT_SCRAPE]
+    assert bd_search.TIMEOUT_SCRAPE > bd_search.TIMEOUT_FAST
+
+
+def test_a_scrape_that_times_out_once_is_tried_again(monkeypatch, capsys, tmp_path):
+    calls = []
+
+    def recorder(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
+        return subprocess.CompletedProcess(cmd, 0, stdout=REAL_PAGE, stderr='')
+    payload = run(monkeypatch, capsys, ['https://acme.example/x', '-m', 'scrape',
+                                        '--out', str(tmp_path / 'p.txt')], recorder)
+    assert len(calls) == 2 and payload['verdict'] == 'ok'
+
+
+def test_a_scrape_that_meets_a_challenge_once_is_tried_again(monkeypatch, capsys, tmp_path):
+    challenge = '<html><body><h1>Just a moment...</h1><p>' + 'Checking your browser. ' * 40 + '</p></body></html>'
+    recorder = _Recorder(challenge, REAL_PAGE)
+    payload = run(monkeypatch, capsys, ['https://acme.example/x', '-m', 'scrape',
+                                        '--out', str(tmp_path / 'p.txt')], recorder)
+    assert len(recorder.calls) == 2 and payload['verdict'] == 'ok'
+
+
+def test_a_scrape_that_times_out_twice_fails_so_the_caller_moves_on(monkeypatch, capsys, tmp_path):
+    calls = []
+
+    def recorder(cmd, **kwargs):
+        calls.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
+    monkeypatch.setattr(bd_search.subprocess, 'run', recorder)
+    monkeypatch.setattr(bd_search.shutil, 'which', lambda _: '/usr/bin/brightdata')
+    monkeypatch.setattr('sys.argv', ['bd_search.py', 'https://acme.example/x', '-m', 'scrape',
+                                     '--out', str(tmp_path / 'p.txt')])
+    with pytest.raises(SystemExit) as exit_info:
+        bd_search.main()
+    assert exit_info.value.code == 1 and len(calls) == bd_search.SCRAPE_ATTEMPTS
+    assert 'timed out' in capsys.readouterr().err
+
+
+def test_a_scrape_auth_failure_is_not_retried(monkeypatch, capsys, tmp_path):
+    recorder = _Recorder('', returncode=1, stderr='Invalid or expired API key')
+    monkeypatch.setattr(bd_search.subprocess, 'run', recorder)
+    monkeypatch.setattr(bd_search.shutil, 'which', lambda _: '/usr/bin/brightdata')
+    monkeypatch.setattr('sys.argv', ['bd_search.py', 'https://acme.example/x', '-m', 'scrape',
+                                     '--out', str(tmp_path / 'p.txt')])
+    with pytest.raises(SystemExit) as exit_info:
+        bd_search.main()
+    assert exit_info.value.code == 2 and len(recorder.calls) == 1
+
+
 def test_render_lets_a_single_page_app_settle_before_reading_it(monkeypatch, capsys, tmp_path):
     waited = []
     monkeypatch.setattr(bd_search.time, 'sleep', lambda seconds: waited.append(seconds))

@@ -213,11 +213,17 @@ failure logged by hand defaults to `ok`, which records a page nobody read.
 2. Still blocked (bot protection, paywall, 403) and worth paying for:
    `bd_search.py "<url>" -m scrape --find "<term>" --max-chars 8000`. Prefer
    `--find` to a blind cap: the first eight thousand characters of a long page
-   are usually the navigation.
+   are usually the navigation. It tries once more by itself before it reports
+   a block. When the claim depends on where the visitor is (prices, currency,
+   which shops), add `--country gb` (or the country the claim is about), and
+   scrape a second country to tell "regional" from "missing".
 3. A client-rendered shell: `bd_search.py "<url>" -m render`. With Bright Data
    installed, the gate fails a matrix row whose entity's own page is logged
-   blocked or a shell and was never rendered. If the render fails or comes back
-   a shell again, log it by hand: `sources.py log --url <url> --via brightdata
+   blocked or a shell and was never rendered. A render that stops at a
+   challenge page ("Performing security verification", "Just a moment") goes
+   back to step 2: the scrape's unlocker clears challenges the browser does
+   not. If the render fails or comes back a shell again, and the scrape did
+   too, log it by hand: `sources.py log --url <url> --via brightdata
    --status blocked`.
 4. **Refused by every transport: change the address.** Every step above asks
    the same host for the same URL, so a publisher refusing by policy refuses all

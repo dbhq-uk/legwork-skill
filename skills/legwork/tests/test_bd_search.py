@@ -415,3 +415,44 @@ def test_google_with_no_country_sends_none(monkeypatch, capsys):
     recorder = _Recorder(SERP_BODY)
     run(monkeypatch, capsys, ['acme pricing', '-m', 'general', '--engine', 'google'], recorder)
     assert '--country' not in recorder.calls[0]
+
+
+# ---------------------------------------------------------------------------
+# Google hides most destinations behind a redirect (#49)
+# ---------------------------------------------------------------------------
+
+GOTO = 'https://www.google.com/goto?url=CAES'
+
+
+def goto_body():
+    return json.dumps({'organic': [
+        {'rank': 1, 'title': 'A', 'link': 'https://plain.example/a', 'display_link': 'https://plain.example › a'},
+        {'rank': 2, 'title': 'B', 'link': GOTO, 'display_link': 'https://acme.example › shop › next'}]})
+
+
+def test_a_google_redirect_becomes_the_real_address(monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(bd_search, '_goto_location', lambda url: asked.append(url) or 'https://acme.example/shop/next')
+    rows = run(monkeypatch, capsys, ['q', '-m', 'general'], _Recorder(goto_body()))['results']
+    assert [r['url'] for r in rows] == ['https://plain.example/a', 'https://acme.example/shop/next']
+    assert [r['domain'] for r in rows] == ['plain.example', 'acme.example']
+    assert rows[1]['display_url'] == 'https://acme.example › shop › next'
+    assert asked == [GOTO]  # an ordinary link costs no request
+
+
+@pytest.mark.parametrize('target', ['', 'javascript:alert(1)', '/sorry', GOTO, OSError('blocked')])
+def test_a_redirect_that_will_not_resolve_keeps_its_link_and_shows_the_site(monkeypatch, capsys, target):
+    def location(url):
+        if isinstance(target, Exception):
+            raise target
+        return target
+    monkeypatch.setattr(bd_search, '_goto_location', location)
+    row = run(monkeypatch, capsys, ['q', '-m', 'general'], _Recorder(goto_body()))['results'][1]
+    assert row['url'] == GOTO and row['domain'] == 'acme.example'
+
+
+@pytest.mark.parametrize('url, hidden', [
+    (GOTO, True), ('https://google.co.uk/goto?url=x', True), ('https://notgoogle.com/goto?url=x', False),
+    ('https://www.google.com/search?q=x', False), (None, False)])
+def test_only_googles_own_redirect_counts(url, hidden):
+    assert bd_search._is_goto(url) is hidden

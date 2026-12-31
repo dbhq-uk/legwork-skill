@@ -57,10 +57,15 @@ Search queries and the URLs being fetched. The research question itself reaches
 the search provider as a query string. Do not run legwork on a question whose
 wording is itself confidential - the question is the thing most likely to leak.
 
-**When `search.py` runs:** each wording goes to Bright Data as search text, as
-with `bd_search.py`; the angle's text goes to Exa at `api.exa.ai`, only if an
+**When `search.py` runs:** each wording goes to Keiro at `api.keirolabs.cloud`,
+only if a Keiro key is set, and to Bright Data as search text, as with
+`bd_search.py`, when there is no Keiro key or Keiro cannot answer it; the angle's text goes to Exa at `api.exa.ai`, only if an
 Exa key is set; and, only if a TypeSafe key is set, each lead's title and
 snippet and the angle go to TypeSafe to order the leads.
+
+**When a Google search returns a redirect:** `bd_search.py` asks Google where
+each `google.com/goto` link leads, from your own address. It does not request
+the destination.
 
 **Only if you provide a TypeSafe key** (`TYPESAFE_API_KEY`, or
 `~/.dbhq/legwork/typesafe-api-key`): when `fetch.py --relevant` is used and
@@ -87,10 +92,13 @@ Without the key nothing is sent there.
 
 ### Credentials
 
-Only a Bright Data API key, an Exa API key and a TypeSafe API key, and each only
-if you choose to use that option. Each is read from the environment; the Exa
-and TypeSafe keys may instead sit alone in `~/.dbhq/legwork/exa-api-key` and
-`~/.dbhq/legwork/typesafe-api-key`, which you create (keep them mode 600). The
+Only a Bright Data API key, a Keiro API key, an Exa API key and a TypeSafe API
+key, and each only if you choose to use that option. Each is read from the
+environment; the Keiro, Exa and TypeSafe keys may instead sit alone in
+`~/.dbhq/legwork/keiro-api-key`, `~/.dbhq/legwork/exa-api-key` and
+`~/.dbhq/legwork/typesafe-api-key`, which you create (keep them mode 600). If the
+Keiro or Exa file is executable, `search.py` runs it and reads the key from its
+output, so the key need not be on disk. The
 skill writes none of them to disk.
 
 ## Evidence handling

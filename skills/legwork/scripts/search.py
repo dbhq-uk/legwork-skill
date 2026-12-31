@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
-search.py - ask one angle many ways, across Google and Exa, in one call.
+search.py - ask one angle many ways, across Keiro or Google, and Exa, in one call.
 
     search.py --angle "what does the incumbent charge" \\
       --wording "..." --wording "..." [--wording ...]    # 1 to 12; 6 to 10 expected
       [--tsv RUN.tsv | --out-dir DIR] [--country CC] [--language LL]
-      [--engine google|bing|both] [--no-exa] [--show 40] [--time-limit 110]
+      [--engine auto|keiro|google|bing|both] [--no-exa] [--show 40] [--time-limit 110]
     search.py --more RECORD.json [--from 41] [--show 40]
 
-Every wording goes to Bright Data (through bd_search.py) in parallel, and the
+Every wording goes to Keiro Lite in parallel, and to Google through Bright Data
+(bd_search.py) when Keiro has no key, fails, or cannot express the wording. The
 angle goes to Exa Answer once. Results are merged by canonical URL, ranked by
 reciprocal rank fusion (averaged with Jev's relevance score when a key is set),
 and printed as compact leads. Nothing is filtered: every lead is in the search
@@ -31,6 +32,7 @@ Stdlib only. Runs on any python3 >= 3.9.
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import math
 import os
@@ -45,6 +47,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from urllib.error import HTTPError
+from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -55,6 +58,9 @@ from independence import canonicalize  # noqa: E402
 BD_SEARCH = os.path.join(HERE, 'bd_search.py')
 EXA_API = 'https://api.exa.ai/answer'
 EXA_KEY_FILE = os.path.join('~', '.dbhq', 'legwork', 'exa-api-key')
+KEIRO_API = 'https://api.keirolabs.cloud/api/v2/search/lite'
+KEIRO_KEY_FILE = os.path.join('~', '.dbhq', 'legwork', 'keiro-api-key')
+KEIRO_COUNT = 20
 # Cloudflare in front of Exa refused Python's default User-Agent with 403 on
 # 16 Oct 2026, so every request names itself.
 USER_AGENT = 'legwork-search/1.0 (+https://github.com/dbhq-uk/legwork-skill)'
@@ -67,6 +73,9 @@ EXIT_NO_PROVIDER = 4
 MAX_WORKERS = 10
 GOOGLE_TIMEOUT = 60   # Bright Data Google: a median of 13-17s, up to 90 (16 Oct 2026)
 EXA_TIMEOUT = 30
+KEY_TIMEOUT = 20      # a key file that is a script, asking a password manager
+KEIRO_TIMEOUT = 20    # Keiro Lite: 0.3 to 11s a call (31 Dec 2026)
+FIRST_PASS = 45.0     # Keiro and Exa end by here, so a hung call leaves Google its time
 RESERVE = 3.0         # seconds kept back at the end for ranking, writing and printing
 RETRY_MIN = 15.0      # a retry starts only with at least this much time left
 JEV_MIN = 20.0        # Jev runs only with at least this much time left
@@ -89,16 +98,43 @@ class Cancelled(Exception):
     """The deadline passed before or while a process was being launched."""
 
 
-def exa_key():
-    """EXA_API_KEY from the environment, else ~/.dbhq/legwork/exa-api-key."""
-    key = fetch.clean_key(os.environ.get('EXA_API_KEY', ''))
+@functools.lru_cache(maxsize=None)
+def _key_from_script(path):
+    """What an executable key file prints, asked once a run. Its own error text
+    is dropped, since it could hold the key."""
+    try:
+        done = subprocess.run([path], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              text=True, timeout=KEY_TIMEOUT)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ''
+    return fetch.clean_key(done.stdout) if done.returncode == 0 else ''
+
+
+def _read_key(variable, path):
+    """From the environment, else from the key file: the key itself, or, when
+    the file is executable, a script that prints it, so a password manager can
+    hold the key and the disk never does."""
+    key = fetch.clean_key(os.environ.get(variable, ''))
     if key:
         return key
+    path = os.path.expanduser(path)
+    if os.name == 'posix' and os.path.isfile(path) and os.access(path, os.X_OK):
+        return _key_from_script(path)
     try:
-        with open(os.path.expanduser(EXA_KEY_FILE), encoding='utf-8') as handle:
+        with open(path, encoding='utf-8') as handle:
             return fetch.clean_key(handle.read())
     except (OSError, ValueError):
         return ''
+
+
+def exa_key():
+    """EXA_API_KEY from the environment, else ~/.dbhq/legwork/exa-api-key."""
+    return _read_key('EXA_API_KEY', EXA_KEY_FILE)
+
+
+def keiro_key():
+    """KEIRO_API_KEY from the environment, else ~/.dbhq/legwork/keiro-api-key."""
+    return _read_key('KEIRO_API_KEY', KEIRO_KEY_FILE)
 
 
 def bright_data_installed():
@@ -117,6 +153,12 @@ class Clock:
 
     def remaining(self):
         return self.limit - RESERVE - self.elapsed()
+
+    def capped(self, seconds):
+        """The same clock, stopping no later than this many seconds from now."""
+        part = Clock(min(self.limit, self.elapsed() + seconds + RESERVE))
+        part.start = self.start
+        return part
 
 
 def provider_result(provider, query, wording=None, status='ok', reason='', seconds=0.0, results=None, **extra):
@@ -239,7 +281,8 @@ def search_bd(engine, wording, number, opts, clock):
                 status, reason = 'failed', 'stdout was not JSON'
             else:
                 results = [{'url': row['url'], 'title': _text(row.get('title')), 'snippet': _text(row.get('snippet')),
-                            'rank': _rank(row.get('rank'), index + 1), 'date': _text(row.get('date'))}
+                            'rank': _rank(row.get('rank'), index + 1), 'date': _text(row.get('date')),
+                            'domain': _text(row.get('domain'))}
                            for index, row in enumerate(rows)
                            if isinstance(row, dict) and isinstance(row.get('url'), str) and row['url']]
                 return provider_result(engine, wording, number, 'ok', '' if results else 'zero results',
@@ -252,6 +295,128 @@ def search_bd(engine, wording, number, opts, clock):
             status, reason = 'failed', _reason(err) or 'exit {}'.format(code)
         if attempt >= 2 or clock.remaining() < RETRY_MIN:
             return provider_result(engine, wording, number, status, reason, time.monotonic() - started)
+
+
+def _http_reason(exc):
+    try:
+        body = exc.read().decode('utf-8', 'replace')
+    except Exception:  # noqa: BLE001 - the status code is enough without a body
+        body = ''
+    return 'HTTP {}: {}'.format(exc.code, ' '.join(body.split())).strip()
+
+
+# Operators Keiro has no field for. It ignored filetype: on 31 Dec 2026.
+GOOGLE_ONLY = re.compile(r'-?(filetype|ext|inurl|intitle|intext|before|after):', re.I)
+
+
+def keiro_query(wording):
+    """(query, filters, supported). Keiro reads "-crypto" as a request for
+    crypto, but its filter fields work, so site: and exclusions become fields.
+    supported is False when the wording needs an operator only Google has; the
+    query is then the wording without it. A quoted phrase is never taken apart."""
+    words, filters, supported = [], {}, True
+
+    def add(field, value):
+        values = filters.setdefault(field, [])
+        if value and value not in values:
+            values.append(value)
+
+    for token in re.findall(r'-?"[^"]*"|\S+', wording):
+        bare = token.strip('()')
+        site = re.match(r'(-?)site:(.+)', bare, re.I)
+        if site:
+            target = site.group(2).strip('"')
+            target = target if '://' in target else 'https://' + target
+            try:
+                host = (urlparse(target).hostname or '').lstrip('*.')
+            except ValueError:
+                host = ''
+            if host:
+                add('excludeDomains' if site.group(1) else 'includeDomains', host)
+                words.append(None)
+                continue
+        elif GOOGLE_ONLY.match(bare):
+            supported = False
+            words.append(None)
+            continue
+        elif re.match(r'-["\w]', token):
+            term = ' '.join(token[1:].strip('".,;:()').replace(',', ' ').split())[:100]
+            if term:
+                add('excludeTerms', term)
+                words.append(None)
+                continue
+        words.append(token)
+    # "site:a OR site:b" leaves an OR with nothing to join.
+    kept = [word for index, word in enumerate(words) if word is not None and not (
+        word in ('OR', '|') and (None in words[max(0, index - 1):index + 2] or index in (0, len(words) - 1)))]
+    query = ' '.join(kept)
+    if not query and filters.get('includeDomains'):
+        query = ' '.join(filters['includeDomains'])
+    if not query:
+        return wording, {}, False
+    return query, filters, supported
+
+
+def _retry_after(exc):
+    try:
+        return max(0.0, float((exc.headers or {}).get('Retry-After') or 1))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def search_keiro(wording, number, key, opts, clock):
+    """One wording to Keiro Lite. A busy or broken answer is retried once if the
+    time allows; a refusal is not."""
+    started = time.monotonic()
+    query, filters, _supported = keiro_query(wording)
+    body = dict(filters, query=query, count=KEIRO_COUNT)
+    language, country = opts.get('language'), opts.get('country')
+    if language:
+        # Lite takes a language tag and has no country of its own.
+        body['language'] = '{}-{}'.format(language, country.upper()) if country and '-' not in language else language
+
+    def done(status, reason='', results=None, credits=None):
+        # The key never appears in a recorded reason, whatever raised it.
+        if key:
+            reason = reason.replace(key, '[key]')
+        return provider_result('keiro', wording, number, status, ' '.join(reason.split())[:120],
+                               time.monotonic() - started, results, sent=body, credits=credits)
+
+    if key != fetch.clean_key(key):
+        return done('failed', 'the Keiro key holds whitespace or a control character')
+    attempt = 0
+    while True:
+        attempt += 1
+        left = clock.remaining()
+        if left <= 0:
+            return done('deadline', 'no time left')
+        request = Request(KEIRO_API, data=json.dumps(body).encode('utf-8'),
+                          headers={'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json',
+                                   'User-Agent': USER_AGENT})
+        pause = 0.0
+        try:
+            with urlopen(request, timeout=min(KEIRO_TIMEOUT, left)) as response:  # noqa: S310 - fixed endpoint
+                payload = json.loads(response.read().decode('utf-8'))
+            if not isinstance(payload, dict) or not isinstance(payload.get('results'), list):
+                raise ValueError('response held no result list')
+        except HTTPError as exc:
+            reason = _http_reason(exc)
+            if exc.code in (400, 401, 402, 403):
+                return done('refused', reason)
+            if exc.code in (429, 503):
+                pause = _retry_after(exc)
+        except Exception as exc:  # noqa: BLE001 - any failure is this wording's alone
+            reason = str(exc) or type(exc).__name__
+        else:
+            results = [{'url': row['url'], 'title': _text(row.get('title')),
+                        'snippet': ' '.join(_text(row.get('snippet')).split())[:SNIPPET_KEEP],
+                        'rank': _rank(row.get('position'), index + 1), 'date': _text(row.get('publishedDate'))[:10]}
+                       for index, row in enumerate(payload['results'])
+                       if isinstance(row, dict) and isinstance(row.get('url'), str) and row['url']]
+            return done('ok', '' if results else 'zero results', results, payload.get('creditsCharged'))
+        if attempt >= 2 or clock.remaining() - pause < RETRY_MIN:
+            return done('failed', reason)
+        time.sleep(pause)
 
 
 def search_exa(angle, key, clock):
@@ -281,11 +446,7 @@ def search_exa(angle, key, clock):
         with urlopen(request, timeout=min(EXA_TIMEOUT, left)) as response:  # noqa: S310 - fixed endpoint
             payload = json.loads(response.read().decode('utf-8'))
     except HTTPError as exc:
-        try:
-            body = exc.read().decode('utf-8', 'replace')
-        except Exception:  # noqa: BLE001 - the status code is enough without a body
-            body = ''
-        return failure('failed', 'HTTP {}: {}'.format(exc.code, ' '.join(body.split())).strip())
+        return failure('failed', _http_reason(exc))
     except Exception as exc:  # noqa: BLE001 - any failure skips Exa, never the call
         return failure('failed', ' '.join(str(exc).split()) or type(exc).__name__)
     if not isinstance(payload, dict):
@@ -361,6 +522,11 @@ def _bright_data_available():
     return (True, '') if bright_data_installed() else (False, 'not installed')
 
 
+def _keiro_available():
+    key = keiro_key()
+    return (True, key) if key else (False, 'no key')
+
+
 def _exa_available():
     key = exa_key()
     return (True, key) if key else (False, 'no key')
@@ -372,17 +538,20 @@ def _exa_available():
 # per: 'wording' (one call per wording, chosen by --engine) or 'angle' (one
 #   call with the angle, always run unless switched off).
 # available: () -> (ok, detail); detail is the reason when not ok, otherwise
-#   whatever the provider needs (Exa's key).
+#   whatever the provider needs (Exa's or Keiro's key).
 # run: (query, number, detail, opts, clock) -> provider_result.
 PROVIDERS = [
     {'name': 'exa', 'label': 'exa', 'per': 'angle', 'available': _exa_available,
      'run': lambda query, number, detail, opts, clock: search_exa(query, detail, clock)},
+    {'name': 'keiro', 'label': 'k', 'per': 'wording', 'available': _keiro_available,
+     'run': lambda query, number, detail, opts, clock: search_keiro(query, number, detail, opts, clock)},
     {'name': 'google', 'label': 'g', 'per': 'wording', 'available': _bright_data_available,
      'run': lambda query, number, detail, opts, clock: search_bd('google', query, number, opts, clock)},
     {'name': 'bing', 'label': 'b', 'per': 'wording', 'available': _bright_data_available,
      'run': lambda query, number, detail, opts, clock: search_bd('bing', query, number, opts, clock)},
 ]
-ENGINES = {'google': ['google'], 'bing': ['bing'], 'both': ['google', 'bing']}
+# auto is Keiro, with Google for each wording Keiro cannot answer.
+ENGINES = {'auto': ['keiro'], 'keiro': ['keiro'], 'google': ['google'], 'bing': ['bing'], 'both': ['google', 'bing']}
 
 
 def _provider(name):
@@ -425,7 +594,8 @@ def merge(results):
             lead = leads.get(key)
             if lead is None:
                 lead = leads[key] = {'url': row['url'], 'title': row.get('title') or '',
-                                     'snippet': row.get('snippet') or '', 'date': row.get('date') or '', 'ranks': {}}
+                                     'snippet': row.get('snippet') or '', 'date': row.get('date') or '',
+                                     'domain': row.get('domain') or '', 'ranks': {}}
             if len(row.get('snippet') or '') > len(lead['snippet']):
                 lead['snippet'] = row['snippet']
             if not lead['title'] and row.get('title'):
@@ -549,7 +719,9 @@ def lead_lines(leads, start, show):
             snippet = snippet[:SHOW_SNIPPET] + '...'
         labels = ' '.join(sorted(lead.get('ranks') or {}, key=_label_order))
         lines.append('{:>2}. {}'.format(number, title))
-        lines.append('    {}'.format(lead['url']))
+        # A Google redirect that would not resolve hides its site, so name it.
+        hidden = '.google.' in lead['url'] and '/goto?' in lead['url'] and _text(lead.get('domain'))
+        lines.append('    {}{}'.format('(on {}; find the page there) '.format(hidden) if hidden else '', lead['url']))
         lines.append('    "{}"   [{}]'.format(snippet, labels) if snippet else '    [{}]'.format(labels))
     return lines
 
@@ -580,6 +752,8 @@ def _provider_status(results):
                 bad[r['status']] = bad.get(r['status'], 0) + 1
         if bad:
             text += ' ({})'.format(', '.join('{} {}'.format(count, status) for status, count in sorted(bad.items())))
+        if any(r.get('fallback') for r in mine):
+            text += ' (fallback)'
         # Without process groups only bd_search.py is killed; the Bright Data
         # CLI it started may outlive it, and the status line does not hide that.
         if not _GROUPS and provider['name'] in ('google', 'bing') and (bad.get('timeout') or bad.get('deadline')):
@@ -592,28 +766,47 @@ def cmd_search(angle, wordings, args):
     clock = Clock(args.time_limit)
     opts = {'country': args.country, 'language': args.language}
     off = {'exa'} if args.no_exa else set()
-    chosen = [p for p in PROVIDERS
-              if (p['per'] == 'angle' and p['name'] not in off)
-              or (p['per'] == 'wording' and p['name'] in ENGINES[args.engine])]
-    # Per-angle providers first: Exa answers in about two seconds and must not
-    # queue behind Google calls that take thirteen to sixty.
-    chosen.sort(key=lambda p: p['per'] != 'angle')
-    jobs, skipped = [], []
-    for provider in chosen:
+    numbered = list(enumerate(wordings, 1))
+    skipped = [provider_result(name, angle, status='skipped', reason='off') for name in sorted(off)]
+
+    def jobs_for(provider, queries, on_clock, **extra):
+        """This provider's jobs, or none and a skipped result when it cannot run."""
         ok, detail = provider['available']()
-        queries = [(angle, None)] if provider['per'] == 'angle' else [(w, n) for n, w in enumerate(wordings, 1)]
         if not ok:
             skipped.append(provider_result(provider['name'], angle if provider['per'] == 'angle' else '', None,
                                            'skipped', detail))
-            continue
-        for query, number in queries:
-            jobs.append(('{}:{}'.format(provider['name'], number),
-                         (lambda p=provider, q=query, n=number, d=detail: p['run'](q, n, d, opts, clock)),
-                         provider_result(provider['name'], query, number, 'deadline')))
-    for name in sorted(off):
-        skipped.append(provider_result(name, angle, status='skipped', reason='off'))
+            return []
+        return [('{}:{}'.format(provider['name'], number),
+                 (lambda q=query, n=number: dict(provider['run'](q, n, detail, opts, on_clock), **extra)),
+                 provider_result(provider['name'], query, number, 'deadline', **extra))
+                for number, query in queries]
 
-    results = run_jobs(jobs, clock) + skipped
+    names, first, to_google = ENGINES[args.engine], numbered, []
+    keiro_first = args.engine == 'auto' and _provider('keiro')['available']()[0]
+    if args.engine == 'auto' and not keiro_first:
+        names = ['keiro', 'google']  # Keiro only says why it was skipped
+    elif keiro_first and _provider('google')['available']()[0]:
+        to_google = [(n, w) for n, w in numbered if not keiro_query(w)[2]]
+        first = [pair for pair in numbered if pair not in to_google]
+    # Only a call with a second pass is cut short to leave time for it.
+    first_clock = clock.capped(FIRST_PASS) if keiro_first else clock
+
+    # Per-angle providers first: Exa answers in about two seconds and must not
+    # queue behind Google calls that take thirteen to sixty.
+    jobs = []
+    for provider in PROVIDERS:
+        if provider['per'] == 'angle' and provider['name'] not in off:
+            jobs += jobs_for(provider, [(None, angle)], first_clock)
+    for provider in PROVIDERS:
+        if provider['per'] == 'wording' and provider['name'] in names:
+            jobs += jobs_for(provider, first, first_clock)
+    results = run_jobs(jobs, first_clock)
+    if keiro_first:
+        failed = {r['wording'] for r in results if r['provider'] == 'keiro' and not r['ok']}
+        to_google = sorted(to_google + [(n, w) for n, w in first if n in failed])
+        if to_google:
+            results += run_jobs(jobs_for(_provider('google'), to_google, clock, fallback=True), clock)
+    results += skipped
     leads = merge(results)
     jev, jev_status = jev_scores(angle, leads, clock)
     network_seconds = round(clock.elapsed(), 2)  # every network call has ended or been abandoned
@@ -701,10 +894,11 @@ def main(argv=None):
     where.add_argument('--tsv', help="the run's fetch log; the search record goes beside it")
     where.add_argument('--out-dir', dest='out_dir', help='where the search record goes when there is no --tsv')
     parser.add_argument('--country', default=None,
-                        help='passed to Bright Data when given; Bing defaults to gb in bd_search.py')
+                        help='passed to Bright Data when given; Keiro has no country, so name the place in the wording')
     parser.add_argument('--language', default=None,
-                        help='passed to Bright Data when given; Bing defaults to en in bd_search.py')
-    parser.add_argument('--engine', choices=sorted(ENGINES), default='google')
+                        help='passed to Keiro and Bright Data when given')
+    parser.add_argument('--engine', choices=sorted(ENGINES), default='auto',
+                        help='auto asks Keiro, and Google for each wording Keiro cannot answer')
     parser.add_argument('--no-exa', dest='no_exa', action='store_true')
     parser.add_argument('--show', type=int, default=40, help='leads to print; the rest are in the record')
     parser.add_argument('--time-limit', dest='time_limit', type=float, default=110.0,

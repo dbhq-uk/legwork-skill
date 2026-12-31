@@ -44,6 +44,10 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from urllib.error import HTTPError
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -61,6 +65,7 @@ PIPELINE_MODES = {"reddit", "pipeline"}
 # a usable one that lies.
 RETIRED_MODES = {"scholar", "academic", "patents", "people"}
 TIMEOUT_FAST = 90  # search
+TIMEOUT_GOTO = 5  # one Google redirect; 0.1 to 0.4 s each on 31 Dec 2026
 # Web Unlocker clears a challenge page by retrying on its own side, so one slow
 # attempt can run well past a search. A 90 s cap shared with search read that as
 # a block on a page the same call returned in 21 s on the next try.
@@ -147,6 +152,68 @@ def _run(cmd: list[str], timeout: int = TIMEOUT_FAST) -> str:
     return out
 
 
+def _is_goto(url) -> bool:
+    """A Google redirect that hides where a result leads."""
+    parts = urlparse(url if isinstance(url, str) else "")
+    return parts.path == "/goto" and bool(re.match(r"(www\.)?google\.[a-z.]+$", parts.hostname or ""))
+
+
+def _domain(url, display=None) -> str:
+    """The result's host. A redirect's own host is Google's, so there it is read
+    from the address Google displays: 'https://acme.example > shop'."""
+    if _is_goto(url):
+        words = str(display or "").split()
+        url = words[0] if words else ""
+        if url and "://" not in url:
+            url = "https://" + url
+    try:
+        return urlparse(url if isinstance(url, str) else "").hostname or ""
+    except ValueError:
+        return ""
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _goto_location(url: str) -> str:
+    """Where a Google redirect points, read from its Location header. The
+    destination itself is never requested. Google answers some of these with a
+    "Verifying your request" page instead (31 Dec 2026); a retry met the same
+    page every time, so there is none, and the link is left as it was."""
+    request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    try:
+        with build_opener(_NoRedirect).open(request, timeout=TIMEOUT_GOTO):
+            return ""
+    except HTTPError as exc:
+        with exc:
+            return exc.headers.get("Location") or ""
+
+
+def _resolve_goto(url: str) -> str:
+    """The real address behind a redirect, or the redirect when it will not say."""
+    try:
+        target = _goto_location(url)
+        parts = urlparse(target)
+        if parts.scheme in ("http", "https") and parts.hostname and not _is_goto(target):
+            return target
+    except Exception:  # noqa: BLE001 - an unresolved link is still a lead
+        pass
+    return url
+
+
+def _resolve_links(results: list[dict]) -> None:
+    """Replace each Google redirect with its destination, in place."""
+    hidden = [row for row in results if _is_goto(row["url"])]
+    if not hidden:
+        return
+    with ThreadPoolExecutor(max_workers=min(10, len(hidden))) as pool:
+        for row, url in zip(hidden, pool.map(_resolve_goto, [row["url"] for row in hidden])):
+            if url != row["url"]:
+                row["url"], row["domain"] = url, _domain(url)
+
+
 def _normalize_serp(parsed: dict, count: int) -> list[dict]:
     """Map Bright Data parsed SERP JSON to the skill's loose source shape.
 
@@ -168,6 +235,8 @@ def _normalize_serp(parsed: dict, count: int) -> list[dict]:
                 "rank": item.get("rank", i),
                 "title": item.get("title") or item.get("name") or "",
                 "url": item.get("link") or item.get("url") or "",
+                "display_url": item.get("display_link") or "",
+                "domain": _domain(item.get("link") or item.get("url"), item.get("display_link")),
                 "snippet": snippet,
                 "date": item.get("date") or item.get("published") or None,
                 "source_type": "web",
@@ -215,6 +284,7 @@ def run_serp(args) -> None:
     results = _normalize_serp(parsed, args.count)
     if not results:
         _fail("SERP returned zero organic results")
+    _resolve_links(results)
     json.dump(
         {
             "query": args.query,

@@ -122,6 +122,7 @@ def env(monkeypatch, tmp_path):
     monkeypatch.setattr(search, '_GROUPS', True)
     monkeypatch.setattr(search.shutil, 'which', lambda name: '/usr/bin/brightdata')
     monkeypatch.setattr(search, 'exa_key', lambda: '')
+    monkeypatch.setattr(search, 'keiro_key', lambda: '')
     monkeypatch.setattr(search, 'urlopen', no_network)
     monkeypatch.setattr(search.fetch, 'typesafe_key', lambda: '')
     monkeypatch.setattr(search.fetch, 'urlopen', no_network)
@@ -671,7 +672,7 @@ def test_the_record_holds_wordings_failures_leads_and_the_answer(env, capsys):
     assert search.main(['--angle', 'what does acme charge', '--wording', 'w1', '--wording', 'w2', '--tsv', tsv]) == 0
     record = json.load(open(next((env.tmp / 'run.searches').iterdir())))
     assert record['angle'] == 'what does acme charge' and record['wordings'] == ['w1', 'w2']
-    assert {p['status'] for p in record['providers']} == {'ok', 'refused'}
+    assert {p['status'] for p in record['providers']} == {'ok', 'refused', 'skipped'}  # Keiro has no key here
     assert record['exa_answer'] == 'Acme charges 30 dollars.' and record['exa_cost'] == 0.005
     assert record['jev'] == 'off' and len(record['leads']) == 4
     assert not os.path.exists(tsv)
@@ -689,7 +690,7 @@ def test_output_has_a_status_line_capped_leads_a_more_line_and_the_answer_last(e
     assert search.main(args) == 0
     out = capsys.readouterr().out
     lines = out.splitlines()
-    assert lines[0].startswith('search: 6 wordings · google 6/6 ok · exa ok · jev: off · 19 leads (top 5 shown)')
+    assert lines[0].startswith('search: 6 wordings · keiro: no key · google 6/6 ok · exa ok · jev: off · 19 leads (top 5 shown)')
     assert ' 5. ' in out and ' 6. ' not in out
     assert '+14 more: search.py --more ' in out and '--from 6' in out
     heading = "Exa's written answer - UNVERIFIED, NOT A SOURCE. Open the cited pages before using anything in it:"
@@ -979,3 +980,187 @@ def test_exa_citations_with_odd_field_types_are_cleaned_or_dropped(env):
     assert result['ok'] and [r['url'] for r in result['results']] == ['https://e.example/x']
     row = result['results'][0]
     assert row['title'] == '' and row['snippet'] == '' and row['date'] == ''
+
+
+# --- Keiro -----------------------------------------------------------------
+
+class Keiro:
+    """Stands in for urlopen. script maps a query to a list of outcomes, used in
+    turn: a payload, an exception to raise, or 'hang'."""
+
+    def __init__(self, env, script=None):
+        self.env, self.script, self.requests, self.timeouts = env, script or {}, [], []
+        env.monkeypatch.setattr(search, 'keiro_key', lambda: 'keiro_secret')
+        env.monkeypatch.setattr(search, 'urlopen', self)
+
+    def __call__(self, request, timeout=None):
+        body = json.loads(request.data)
+        self.requests.append((request, body))
+        self.timeouts.append(timeout)
+        steps = self.script.get(body['query'])
+        outcome = steps.pop(0) if steps else {'creditsCharged': 0.0375, 'results': [
+            {'url': 'https://keiro.example/' + body['query'].replace(' ', '-'), 'title': 'K', 'snippet': 's',
+             'position': 1, 'publishedDate': None}]}
+        if outcome == 'hang':
+            self.env.release.wait()
+            raise OSError('released')
+        if isinstance(outcome, Exception):
+            raise outcome
+        return FakeResponse(outcome)
+
+
+def http_error(code, body=b'{}', headers=None):
+    return HTTPError(search.KEIRO_API, code, 'x', headers or {}, _Body(body))
+
+
+def go(env, *wordings, **kwargs):
+    argv = ['--angle', 'q', '--out-dir', str(env.tmp)] + kwargs.get('extra', [])
+    for wording in wordings:
+        argv.append('--wording=' + wording)
+    code = search.main(argv)
+    return code, json.load(open(sorted(env.tmp.glob('*.json'))[-1]))
+
+
+def test_keiro_gets_every_wording_and_google_none(env, capsys):
+    keiro = Keiro(env)
+    code, record = go(env, 'w1', 'w2')
+    assert code == 0 and not FakePopen.instances
+    request, body = keiro.requests[0]
+    assert request.full_url == search.KEIRO_API
+    assert request.get_header('Authorization') == 'Bearer keiro_secret'
+    assert request.get_header('User-agent') == search.USER_AGENT
+    assert sorted(b['query'] for _r, b in keiro.requests) == ['w1', 'w2'] and body['count'] == 20
+    assert 'language' not in body
+    out = capsys.readouterr().out
+    assert 'keiro 2/2 ok' in out.splitlines()[0] and 'google' not in out.splitlines()[0]
+    assert '[k1]' in out and '[k2]' in out
+    assert 'keiro_secret' not in json.dumps(record)
+
+
+@pytest.mark.parametrize('opts, tag', [
+    ({'language': 'en'}, 'en'), ({'language': 'en', 'country': 'gb'}, 'en-GB'),
+    ({'language': 'de-AT', 'country': 'de'}, 'de-AT'), ({'country': 'gb'}, None)])
+def test_language_and_country_become_one_tag(env, opts, tag):
+    keiro = Keiro(env)
+    search.search_keiro('w', 1, 'keiro_secret', opts, clock())
+    assert keiro.requests[0][1].get('language') == tag
+
+
+@pytest.mark.parametrize('wording, expected', [
+    ('plain words', ('plain words', {}, True)),
+    ('letter pricing site:gov.uk', ('letter pricing', {'includeDomains': ['gov.uk']}, True)),
+    ('x site:*.acme.com/shop -site:b.com', ('x', {'includeDomains': ['acme.com'], 'excludeDomains': ['b.com']}, True)),
+    ('x (site:a.com OR site:b.com)', ('x', {'includeDomains': ['a.com', 'b.com']}, True)),
+    ('banks -crypto -"pay day"', ('banks', {'excludeTerms': ['crypto', 'pay day']}, True)),
+    ('-crypto banks', ('banks', {'excludeTerms': ['crypto']}, True)),
+    ('"opening -fast guide" bank', ('"opening -fast guide" bank', {}, True)),
+    ('cats OR dogs', ('cats OR dogs', {}, True)),
+    ('built-in search - review', ('built-in search - review', {}, True)),
+    ('site:acme.com', ('acme.com', {'includeDomains': ['acme.com']}, True)),
+    ('guide filetype:pdf', ('guide', {}, False)),
+    ('-crypto', ('-crypto', {}, False)),
+])
+def test_operators_become_keiro_filters(wording, expected):
+    assert search.keiro_query(wording) == expected
+
+
+def test_a_wording_keiro_cannot_express_goes_to_google_whole(env, capsys):
+    keiro = Keiro(env)
+    go(env, 'w1', 'guide filetype:pdf')
+    assert [b['query'] for _r, b in keiro.requests] == ['w1']
+    assert [p.cmd[-1] for p in FakePopen.instances] == ['guide filetype:pdf']
+    assert 'google 1/1 ok (fallback)' in capsys.readouterr().out
+
+
+def test_without_bright_data_that_wording_goes_to_keiro_stripped(env, capsys):
+    env.monkeypatch.setattr(search.shutil, 'which', lambda name: None)
+    keiro = Keiro(env)
+    code, record = go(env, 'guide filetype:pdf')
+    assert code == 0 and [b['query'] for _r, b in keiro.requests] == ['guide']
+    mine = next(r for r in record['providers'] if r['provider'] == 'keiro')
+    assert mine['query'] == 'guide filetype:pdf' and mine['sent']['query'] == 'guide'
+
+
+@pytest.mark.parametrize('code', [400, 401, 402, 403])
+def test_a_keiro_refusal_goes_to_google_without_a_retry(env, capsys, code):
+    keiro = Keiro(env, {'w2': [http_error(code, b'bad keiro_secret')]})
+    _code, record = go(env, 'w1', 'w2')
+    assert len(keiro.requests) == 2 and [p.cmd[-1] for p in FakePopen.instances] == ['w2']
+    status = capsys.readouterr().out.splitlines()[0]
+    assert 'keiro 1/2 ok (1 refused)' in status and 'google 1/1 ok (fallback)' in status
+    assert 'keiro_secret' not in json.dumps(record)
+    assert any('g2' in lead['ranks'] for lead in record['leads'])
+
+
+@pytest.mark.parametrize('trouble', [
+    http_error(429, headers={'Retry-After': '2'}), http_error(503), http_error(502), TimeoutError('slow'), ['not a dict']])
+def test_a_busy_or_broken_keiro_is_retried_once(env, trouble):
+    pauses = []
+    env.monkeypatch.setattr(search.time, 'sleep', pauses.append)
+    keiro = Keiro(env, {'w': [trouble]})
+    assert search.search_keiro('w', 1, 'keiro_secret', {}, clock())['ok']
+    assert len(keiro.requests) == 2
+    assert pauses == [2.0 if getattr(trouble, 'code', 0) == 429 else 1.0 if getattr(trouble, 'code', 0) == 503 else 0.0]
+
+
+def test_a_long_retry_after_is_not_waited_for(env, capsys):
+    keiro = Keiro(env, {'w1': [http_error(429, headers={'Retry-After': '60'})]})
+    started = time.monotonic()
+    go(env, 'w1')
+    assert time.monotonic() - started < 5
+    assert len(keiro.requests) == 1 and len(FakePopen.instances) == 1
+
+
+def test_zero_keiro_results_is_a_success_with_no_fallback(env, capsys):
+    Keiro(env, {'w1': [{'results': []}]})
+    code, _record = go(env, 'w1')
+    assert code == 0 and not FakePopen.instances
+
+
+def test_a_hung_keiro_leaves_google_its_time(env, capsys):
+    env.monkeypatch.setattr(search, 'FIRST_PASS', 0.5)
+    Keiro(env, {'w1': ['hang']})
+    code, record = go(env, 'w1')
+    assert code == 0 and [r['status'] for r in record['providers'] if r['provider'] != 'exa'] == ['deadline', 'ok']
+
+
+def test_keiro_failing_with_no_bright_data_exits_4_and_names_both(env, capsys):
+    env.monkeypatch.setattr(search.shutil, 'which', lambda name: None)
+    Keiro(env, {'w1': [http_error(402)]})
+    code, _record = go(env, 'w1')
+    status = capsys.readouterr().out.splitlines()[0]
+    assert code == 4 and 'keiro 0/1 ok (1 refused)' in status and 'google: not installed' in status
+
+
+def test_engine_keiro_never_falls_back_and_engine_google_never_asks_keiro(env, capsys):
+    keiro = Keiro(env, {'w1': [http_error(402)]})
+    assert go(env, 'w1', extra=['--engine', 'keiro'])[0] == 4 and not FakePopen.instances
+    go(env, 'w1', extra=['--engine', 'google'])
+    assert len(keiro.requests) == 1 and len(FakePopen.instances) == 1
+
+
+def test_the_keiro_key_comes_from_the_environment_then_the_file(monkeypatch, tmp_path):
+    (tmp_path / 'k').write_text('file-key\n')
+    monkeypatch.setattr(search, 'KEIRO_KEY_FILE', str(tmp_path / 'k'))
+    monkeypatch.setenv('KEIRO_API_KEY', 'env-key')
+    assert search.keiro_key() == 'env-key'
+    monkeypatch.delenv('KEIRO_API_KEY')
+    assert search.keiro_key() == 'file-key'
+
+
+def test_an_unresolved_google_redirect_names_its_site():
+    lead = {'url': 'https://www.google.com/goto?url=x', 'title': 't', 'snippet': '', 'domain': 'acme.example', 'ranks': {'g1': 1}}
+    assert search.lead_lines([lead], 1, 1)[1].startswith('    (on acme.example; find the page there) https://www.google.com/goto')
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='needs an executable bit')
+@pytest.mark.parametrize('body, expected', [
+    ('echo from-script', 'from-script'), ('echo partial; exit 1', ''), ('echo; echo two words', '')])
+def test_an_executable_key_file_is_run_once_for_the_key(monkeypatch, tmp_path, body, expected):
+    path = tmp_path / 'keiro-api-key'
+    path.write_text('#!/bin/sh\necho ran >> "{}"\n{}\n'.format(tmp_path / 'log', body))
+    path.chmod(0o700)
+    monkeypatch.setattr(search, 'KEIRO_KEY_FILE', str(path))
+    monkeypatch.delenv('KEIRO_API_KEY', raising=False)
+    assert search.keiro_key() == expected and search.keiro_key() == expected
+    assert (tmp_path / 'log').read_text() == 'ran\n'

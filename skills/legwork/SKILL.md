@@ -158,10 +158,10 @@ aimed at the primary party's own site (`site:`, an exact phrase, or
 built from the falsifier. Year-pin only prices, releases, regulation and news.
 Name no organisation, product or site that did not come from "Already found" or
 an earlier round's sources, so a `site:` wording waits until a round has named
-the party.
+the party. When place matters, name the country in the wording.
 
 Run every wording through `search.py` in one call, then search two or three of
-them with WebSearch as well, because WebSearch finds pages Bright Data does
+them with WebSearch as well, because WebSearch finds pages the others do
 not. If the first 40 leads do not answer the angle, read the next ones with
 `search.py --more`. Exa's written answer is printed last and is not a source:
 open a cited page before using anything in it. If `search.py` exits 4, no
@@ -537,7 +537,7 @@ All standard library only, on any `python3` 3.9 or newer.
 | Script | Purpose |
 |---|---|
 | `fetch.py "<url>" --find TERM [--relevant Q]` | Open a page for free and keep its text; exit 3 is a block or a shell. `--saved FILE` searches a page already fetched |
-| `search.py --angle "..." --wording "..." [...] [--tsv PATH] \| --more RECORD` | One angle asked many ways across Google and Exa in one call; leads ranked, never filtered, every one reachable with `--more` |
+| `search.py --angle "..." --wording "..." [...] [--tsv PATH] \| --more RECORD` | One angle asked many ways across Keiro (Google when Keiro cannot answer) and Exa in one call; leads ranked, never filtered, every one reachable with `--more` |
 | `platforms.py list \| search --on X` | Ten free platforms that return records rather than pages |
 | `brief.py --angle "..." --effort narrow\|comparison [--tsv PATH]` | The brief for one retrieval subagent, filled and ready to pass unchanged; with `--tsv`, it lists what earlier rounds found |
 | `ledger.py status --tsv PATH --level L` | Each angle saturated, open or capped, and every entity found |
